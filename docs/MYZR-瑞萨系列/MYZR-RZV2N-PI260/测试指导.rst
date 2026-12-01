@@ -6,7 +6,432 @@
    }
    </style>
 
-
 测试指导
 ========
 
+本手册用于验证 MYZR-RZV2N-PI260 的基本功能和板载接口。先使用配套 Weston 镜像从 eMMC 启动，再通过串口登录。除了标明「电脑」或「U-Boot」的命令，其余命令均在开发板 Linux 中以 ``root`` 执行。串口连接及登录步骤见 :doc:`启动手册`。
+
+测试准备
+--------
+
+- 准备支持数据传输的 USB Type-C 线、已知正常的 USB 2.0 和 USB 3.0 存储设备、备用 microSD 卡、千兆网线及千兆对端电脑。
+- 记录核心板和底板版本、板载内存容量、固件版本及测试日期。先备份测试介质中的数据。
+- 测试摄像头、显示、无线和 J4 时，按各节准备对应模组、天线或测量设备。
+
+电源指示灯、调试串口与复位
+--------------------------
+
+1. 断电后将 ``S1`` 的第 1、2 位都拨到 ``ON``。通过 USB Type-C 数据线向 ``CON1`` 提供 5 V，观察电源指示灯 ``D2``。
+2. 打开 CH340 对应的串口，设置为 115200 bit/s、8 位数据、无校验、1 位停止位、无流控。观察 TF-A、U-Boot 和 Linux 启动日志，并登录系统。
+3. 停止当前读写操作，在 Linux 中执行 ``sync``。短按并松开 ``SW1``，观察串口重新输出启动日志。
+
+**通过标准**　上电后 D2 亮起，串口日志连续且无乱码，复位后可再次登录 Linux。
+
+eMMC 启动和读写
+---------------
+
+拔出 U 盘和 microSD 卡，断开网线。重新上电时按键进入 U-Boot，依次检查设备和第一分区。确认列出 ``Image`` 和 ``myzr-rzv2n-pi260.dtb`` 后，执行最后一条命令启动。
+
+.. code-block:: text
+
+   mmc list
+   ext4ls mmc 0:1 /
+   run bootcmd_normal
+
+登录 Linux 后确认根设备为 ``/dev/mmcblk0p2``。然后在根文件系统中创建临时文件，写入、同步并读回。命令出错时先处理报错，再继续测试。
+
+.. code-block:: sh
+
+   findmnt -n -o SOURCE,FSTYPE /
+   cd /root
+   test_file=$(mktemp ./pi260-emmc-test.XXXXXX)
+   echo MYZR-PI260-eMMC > "$test_file"
+   sync
+   cat "$test_file"
+   rm -- "$test_file"
+
+**通过标准**　在没有外部启动介质的情况下能从 eMMC 启动，根文件系统为 ext4，读回内容为 ``MYZR-PI260-eMMC``。
+
+内存容量和压力测试
+------------------
+
+在 U-Boot 中运行 ``bdinfo`` 并记录容量。进入 Linux 后，查看总内存与可用内存。系统保留区和正在运行的程序会占用一部分内存。
+
+.. code-block:: sh
+
+   grep -E 'MemTotal|MemAvailable' /proc/meminfo
+   free -m
+   command -v memtester
+
+退出占用大量内存的应用后再测试。以下示例用 512 MiB 执行一轮。按实机的 ``MemAvailable`` 选测试容量，给系统服务留出空间。验证 4 GiB 与 8 GiB 板卡时，分别使用对应的 BL2 和 FIP。
+
+.. code-block:: sh
+
+   memtester 512M 1
+   echo $?
+
+**通过标准**　容量与板卡规格一致，memtester 成功锁定测试内存，所有测试项显示 ``ok``，退出码为 ``0``。记录实际测试容量和轮数。
+
+USB 2.0、USB 3.0 和 microSD
+---------------------------
+
+设备识别
+~~~~~~~~
+
+一次只插入一个测试介质。先运行 ``dmesg -w`` 观察插入日志，按 ``Ctrl+C`` 返回命令行，再执行下列命令。
+
+.. code-block:: sh
+
+   lsusb -t
+   lsblk -o NAME,SIZE,TYPE,FSTYPE,MOUNTPOINT
+   dmesg | tail -30
+
+.. list-table::
+   :header-rows: 1
+   :widths: 30 70
+
+   * - 接口
+     - 预期现象
+   * - J2 下层 USB 2.0
+     - 已知正常的高速 USB 2.0 设备显示 ``480M``，并出现新的磁盘及分区。
+   * - J2 上层 USB 3.0
+     - SuperSpeed 存储设备及适配线缆协商到 ``5000M`` 或更高。换用 USB 2.0 设备可测试兼容性。
+   * - J1 microSD（TF 卡）
+     - 出现 ``mmc1`` 的识别日志，以及 ``/dev/mmcblk1`` 和相应分区。插卡无日志时，换一张已知正常的卡，再核对卡检测和供电。
+
+文件读写
+~~~~~~~~
+
+用 ``lsblk`` 对比插入前后的设备，按容量确认测试分区。下例以 ``/dev/sda1`` 为例，microSD 的第一个分区通常为 ``/dev/mmcblk1p1``。如果已经自动挂载，跳过挂载命令，并将 ``test_mnt`` 设为 ``MOUNTPOINT`` 列显示的路径。
+
+.. code-block:: sh
+
+   test_part=/dev/sda1
+   test_mnt=/mnt/pi260-media
+   mkdir -p "$test_mnt"
+   mount "$test_part" "$test_mnt"
+
+确认挂载源与测试介质相符后再写入测试文件。如果 ``findmnt`` 没有列出挂载源，先检查挂载情况。下列命令需逐条执行，任一步出错时先处理报错。
+
+.. code-block:: sh
+
+   findmnt -n -o SOURCE,FSTYPE -M "$test_mnt"
+
+将测试文件复制到介质，比较内容，然后清理临时文件。``cmp`` 退出码为 ``0`` 时，两份文件一致。
+
+.. code-block:: sh
+
+   test_local=$(mktemp /tmp/pi260-media.XXXXXX)
+   dd if=/dev/urandom of="$test_local" bs=1M count=4
+   test_copy=$(mountpoint -q "$test_mnt" && mktemp "$test_mnt/pi260-media.XXXXXX")
+   test -n "$test_copy" && cp -- "$test_local" "$test_copy"
+   sync
+   cmp "$test_local" "$test_copy"
+   echo $?
+   rm -- "$test_copy" "$test_local"
+   sync
+   umount "$test_mnt"
+
+卸载成功后拔出介质。再次运行 ``lsblk``，确认对应设备消失。
+
+**通过标准**　对应设备可识别，读回内容一致，卸载后拔出时系统记录移除事件。
+
+若多张正常 microSD 卡都无法枚举，在插卡时检查 J1.4 的卡电源与 P94 卡检测信号。卡座供电由 U3804 控制，可按原理图核对其 ``PWEN1`` 使能及输出。
+
+双千兆以太网
+------------
+
+底板 ETH0 对应 U14，ETH1 对应 U16。使用千兆对端及网线，一次只接一个板端网口。配套 Weston 镜像通常使用 ``end0`` 和 ``end1``。
+
+.. code-block:: sh
+
+   ip -br link
+   readlink -f /sys/class/net/end0/device
+   readlink -f /sys/class/net/end1/device
+
+ETH0 对应 ``15c30000.ethernet``，ETH1 对应 ``15c40000.ethernet``。如果系统分配了其他接口名，以实际名称为准。
+
+配置电脑
+~~~~~~~~
+
+在独立测试网络内，将电脑的有线网卡配置为 ``192.168.137.99/24``。Windows 可在「网络连接」的有线网卡 IPv4 属性中设置地址和掩码 ``255.255.255.0``。Linux 电脑可使用以下命令。将 ``enp3s0`` 换成实际接口。
+
+.. code-block:: sh
+
+   ip -br link
+   pc_if=enp3s0
+   sudo ip link set dev "$pc_if" up
+   sudo ip addr add 192.168.137.99/24 dev "$pc_if"
+
+检查链路和连通
+~~~~~~~~~~~~~~
+
+在开发板串口执行下列命令。测试第二个网口时，将网线移到 ETH1，并把 ``net_if`` 改为 ``end1``。如果测试地址已经存在，跳过添加地址的命令。
+
+.. code-block:: sh
+
+   net_if=end0
+   ip link set dev "$net_if" up
+   ip addr add 192.168.137.81/24 dev "$net_if"
+   ethtool "$net_if"
+   ping -I "$net_if" -c 10 192.168.137.99
+
+需要记录吞吐量时，在已安装 ``iperf3`` 的电脑运行 ``iperf3 -s``，再在开发板测试两个方向。
+
+.. code-block:: sh
+
+   iperf3 -c 192.168.137.99 -B 192.168.137.81 -t 30
+   iperf3 -c 192.168.137.99 -B 192.168.137.81 -t 30 -R
+   ip -s link show dev "$net_if"
+
+拔出网线后运行 ``ethtool "$net_if"``，应显示 ``Link detected: no``。每个端口测完后，删除本次添加的临时地址。两口测完后，在电脑停止 iperf3 并恢复原有网卡设置。
+
+.. code-block:: sh
+
+   ip addr del 192.168.137.81/24 dev "$net_if"
+
+如果使用 Linux 电脑并且地址由本次测试添加，可在电脑上执行以下命令清理。
+
+.. code-block:: sh
+
+   sudo ip addr del 192.168.137.99/24 dev "$pc_if"
+
+**通过标准**　两口均可协商到 ``1000Mb/s``、``Full``，``ping`` 无丢包，重新插线后能恢复链路。记录吞吐量与网口灯状态，链路状态以 ``ethtool`` 和实测收发为准。
+
+RTC
+---
+
+识别与走时
+~~~~~~~~~~
+
+外置 HYM8563S 的 I²C 地址为 ``0x51``。发布 DTB 将外置芯片指定为 ``rtc0``，片内时钟指定为 ``rtc1``。查看设备路径，并间隔 10 秒读取两次时间。
+
+.. code-block:: sh
+
+   readlink -f /sys/class/rtc/rtc0/device
+   cat /sys/class/rtc/rtc0/name
+   hwclock -r -u -f /dev/rtc0
+   sleep 10
+   hwclock -r -u -f /dev/rtc0
+
+路径应包含 ``2-0051``，两次读数应相差约 10 秒。如果芯片尚未校时，按下一节写入正确时间，再重复读取。
+
+断电走时
+~~~~~~~~
+
+确认后备电池已正确装入 ``CON2``。从串口运行 ``date -u`` 检查时间。若系统时间不准，可以在开发板上手动设置。将下例中的日期和时间替换为当前 UTC 时间。
+
+.. code-block:: sh
+
+   date -u -s '2026-12-01 02:00:00'
+
+确认时间准确后写入 RTC。断开有线和无线网络，避免重启后通过网络校时。
+
+.. code-block:: sh
+
+   date -u
+   hwclock -w -u -f /dev/rtc0
+   hwclock -r -u -f /dev/rtc0
+   poweroff
+
+系统停止后，断开主电源至少 60 秒。重新上电并登录，再检查系统时间、RTC 时间和内核校时状态。
+
+.. code-block:: sh
+
+   date -u
+   hwclock -r -u -f /dev/rtc0
+   cat /sys/class/rtc/rtc0/hctosys
+
+**通过标准**　外置 RTC 正常走时，带后备电池的板卡断电期间时间连续。记录本次断电时长及重启后的系统和 RTC 时间。
+
+USB 摄像头
+----------
+
+将支持 UVC 的摄像头插到 J2。确认 USB 设备和对应的采集节点。节点号由系统分配，以下以 ``/dev/video0`` 为例。可用 ``--all`` 检查该节点是否支持视频采集。
+
+.. code-block:: sh
+
+   lsusb
+   v4l2-ctl --list-devices
+   video_dev=/dev/video0
+   v4l2-ctl -d "$video_dev" --all
+   v4l2-ctl -d "$video_dev" --list-formats-ext
+   v4l2-ctl -d "$video_dev" --stream-mmap --stream-count=60 --stream-to=/dev/null
+
+在已运行 Weston 的图形会话中，可用以下命令预览。按 ``Ctrl+C`` 结束。
+
+.. code-block:: sh
+
+   gst-launch-1.0 v4l2src device="$video_dev" ! videoconvert ! waylandsink
+
+**通过标准**　系统识别摄像头并成功采集 60 帧。使用图形预览时，能看到连续画面。
+
+MIPI CSI-2 与 DSI
+-----------------
+
+MIPI CSI-2 摄像头
+~~~~~~~~~~~~~~~~~
+
+CSI0 为 U20，CSI1 为 U22。发布设备树保留两路 OV5645 节点。使用与排线、供电、驱动及设备树匹配的模组。
+
+断电后每次只接一路相机。上电后查看传感器、接收端和视频节点。将示例中的 ``/dev/media0`` 换成相机实际使用的媒体设备。
+
+.. code-block:: sh
+
+   v4l2-ctl --list-devices
+   ls /dev/media* /dev/video*
+   media-ctl -d /dev/media0 -p
+   dmesg | grep -Ei 'ov5645|csi|cru'
+
+按模组说明配置媒体链路和格式，再选择实际的采集节点。以下以 ``/dev/video0`` 为例。
+
+.. code-block:: sh
+
+   video_dev=/dev/video0
+   v4l2-ctl -d "$video_dev" --stream-mmap --stream-count=60 --stream-to=/dev/null
+
+**通过标准**　两路分别完成传感器绑定、媒体链路配置和采集。模组或媒体配置待确认时，记录为「待验证」。
+
+MIPI DSI 显示
+~~~~~~~~~~~~~
+
+J3 引出 MIPI DSI，现有设备树保留 ADV7535 桥接配置。先确认所用显示方案与 J3 线序、电源及设备树匹配，再断电接线。
+
+上电后观察 Weston 画面。没有画面时，查看 DRM 连接器、Weston 进程和内核日志。
+
+.. code-block:: sh
+
+   ls /sys/class/drm
+   grep -H . /sys/class/drm/card*-*/status
+   ps -ef | grep '[w]eston'
+   dmesg | grep -Ei 'drm|dsi|adv7535|deferred probe'
+
+**通过标准**　已适配的显示设备能稳定显示 Weston 画面。缺少匹配模组时，记录为「待验证」。
+
+Wi-Fi 和蓝牙
+------------
+
+本节适用于装有 U9 无线模组并接好 U8 天线的板卡。先查看 USB 枚举、无线接口及驱动日志。
+
+.. code-block:: sh
+
+   lsusb
+   ip -br link
+   dmesg | grep -Ei 'rtl|8723|wlan|bluetooth|firmware'
+
+Wi-Fi 联网
+~~~~~~~~~~
+
+无线网卡已识别且测试 AP 已开启时，在 Linux 中启动 ConnMan 客户端。
+
+.. code-block:: sh
+
+   connmanctl
+
+在其交互提示符下逐条执行以下命令，将 ``WIFI_SERVICE`` 换成服务列表中的实际标识。按提示输入测试网络密码。
+
+.. code-block:: text
+
+   enable wifi
+   agent on
+   scan wifi
+   services
+   connect WIFI_SERVICE
+   quit
+
+返回 Linux 终端后检查地址和路由。将 ``wlan0`` 和 ``192.168.1.1`` 换为实际的无线接口和测试网关。
+
+.. code-block:: sh
+
+   wifi_if=wlan0
+   ip -4 addr show dev "$wifi_if"
+   ip -4 route show dev "$wifi_if"
+   ping -I "$wifi_if" -c 5 192.168.1.1
+
+**通过标准**　无线接口能连接测试 AP、获取 IPv4 地址，并经该接口访问网关。
+
+蓝牙连接
+~~~~~~~~
+
+开启测试设备的可发现模式。在开发板上打开蓝牙客户端。
+
+.. code-block:: sh
+
+   bluetoothctl
+
+在客户端查看控制器并扫描设备。扫描发现目标后，将 ``DEVICE_MAC`` 换成它的设备地址，并按提示确认配对。
+
+.. code-block:: text
+
+   list
+   power on
+   scan on
+   pair DEVICE_MAC
+   connect DEVICE_MAC
+   info DEVICE_MAC
+   scan off
+   quit
+
+**通过标准**　可发现并连接兼容的测试设备，``info`` 显示 ``Connected: yes``。记录设备型号及所测服务。
+
+J4 扩展接口
+-----------
+
+启动 GPIO 测试设备树
+~~~~~~~~~~~~~~~~~~~~
+
+断开 J4 上的外设。将发布固件中的 ``myzr-rzv2n-pi260-j4-led.dtb`` 复制到 FAT32 U 盘第一分区根目录。插入 U 盘后上电，在 U-Boot 倒计时内按键进入命令行。
+
+逐条执行以下命令。选择 USB 测试 DTB，再加载 eMMC 上的内核。两条加载命令都应报告读入字节数，成功后再执行最后两条。
+
+.. code-block:: text
+
+   usb start
+   fatls usb 0:1 /
+   fatload usb 0:1 ${fdtaddr} myzr-rzv2n-pi260-j4-led.dtb
+   ext4load mmc 0:1 ${imgaddr} ${image}
+   run bootargs_normal
+   run booti_image
+
+测试 DTB 只在本次启动中使用，根文件系统仍为 eMMC 第二分区。测试完毕后拔出 U 盘，重启即可回到常规设备树。
+
+检查波形和电平
+~~~~~~~~~~~~~~
+
+下表中的 28 个信号针以 750 ms 高电平、750 ms 低电平交替输出。将高阻探头地线接 J4.6，再逐针测量。
+
+.. list-table::
+   :header-rows: 1
+   :widths: 28 72
+
+   * - 类别
+     - 针号
+   * - GPIO 输出
+     - 3、5、7、8、10、11、12、13、15、16、18、19、21、22、23、24、26、27、28、29、31、32、33、35、36、37、38、40
+   * - 供电和参考地
+     - 1、17 为 3.3 V，2、4 为 5 V，6、9、14、20、25、30、34、39 为 GND。
+
+用万用表测试时，可以先固定输出电平。以 J4.33（P60）为例，先关闭定时触发并测高电平。
+
+.. code-block:: sh
+
+   led=/sys/class/leds/j4-33
+   cat "$led/trigger"
+   echo none > "$led/trigger"
+   echo 1 > "$led/brightness"
+
+再拉低并测量。测试其他针时，将路径中的 ``j4-33`` 换成对应针号。
+
+.. code-block:: sh
+
+   echo 0 > "$led/brightness"
+
+测完后恢复定时输出。
+
+.. code-block:: sh
+
+   echo timer > "$led/trigger"
+   echo 750 > "$led/delay_on"
+   echo 750 > "$led/delay_off"
+
+**通过标准**　信号针能交替输出，并可按命令固定为高电平或低电平。高电平应接近 3.3 V，低电平应接近 0 V。针脚和电平转换电路见 :doc:`硬件开发指导`。
