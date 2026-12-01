@@ -6,8 +6,186 @@
    }
    </style>
 
-
 启动手册
 ========
 
+本手册介绍如何连接 MYZR-RZV2N-PI260，通过串口观察 eMMC 启动过程并登录 Linux。开始前请确认 eMMC 中已有适配板载 4 GiB 或 8 GiB 内存的 BL2、FIP 和 Linux 系统。首次烧录或重新安装系统，参见 :doc:`刷机手册`。
 
+准备工具软件
+------------
+
+1. 在 Windows 电脑上打开产品网盘，下载 ``1.通用资料/1.3-工具``。
+2. 解压 ``TeraTerm.v4.108.zip``，在解压目录中找到串口终端程序 ``ttermpro.exe``。
+3. 准备一条支持数据传输的 USB Type-C 线。Windows 识别不到 CH340 驱动时，使用同目录下的 ``MYZR-RZV2N-USB驱动.zip``。
+
+开发板连接
+----------
+
+设置启动拨码
+~~~~~~~~~~~~
+
+断电后找到底板上的模式拨码 ``S1``，将第 1 位和第 2 位都拨到 ``ON``。上电后，处理器会从 eMMC 加载启动固件。
+
+首次验证 eMMC 启动时，先取下刷机 U 盘和 microSD 卡，并暂时断开网线。若 eMMC 启动失败，默认 U-Boot 环境会继续尝试 USB、microSD 和 TFTP 恢复启动。
+
+连接电源和调试串口
+~~~~~~~~~~~~~~~~~~
+
+用 USB Type-C 数据线连接电脑和底板上标有 ``CON1`` 的接口。该接口接入 5 V 直流电源，USB 数据线连接板载 CH340 调试串口。接上提供 5 V 的 USB 端口后，开发板即可开始启动。
+
+在 Windows 中按 ``Win+R``，输入以下命令并按回车打开设备管理器。
+
+.. code-block:: text
+
+   devmgmt.msc
+
+展开「端口（COM 和 LPT）」，找到 ``USB-SERIAL CH340 (COMx)``，记下实际串口号，例如 ``COM5``。
+
+- 如果设备旁有黄色感叹号，解压并安装产品资料中的 CH340 驱动。
+- 如果插拔数据线后端口列表没有变化，换一条支持数据传输的 Type-C 线，或换用电脑上另一个 USB 口。
+
+启动开发板
+----------
+
+配置串口
+~~~~~~~~
+
+打开 ``ttermpro.exe``，在新建连接窗口选择 ``Serial``，再选中设备管理器显示的 COM 口。
+
+.. figure:: images/TeraTerm.Serial.New.png
+   :alt: 在 Tera Term 中选择 CH340 对应的 COM 口
+
+打开 Tera Term 的 ``Setup → Serial port...``，按下表设置参数。若刚使用 Tera Term 刷过机，请将传输时使用的波特率改回 ``115200``。
+
+.. list-table::
+   :header-rows: 1
+   :widths: 45 55
+
+   * - 串口参数
+     - 设置
+   * - Speed（波特率）
+     - 115200 bit/s
+   * - Data（数据位）
+     - 8 bit
+   * - Parity（校验）
+     - None
+   * - Stop bits（停止位）
+     - 1 bit
+   * - Flow control（流控）
+     - None
+
+.. figure:: images/TeraTerm.Serial.Setup.png
+   :alt: 在 Tera Term 中设置串口参数
+
+可通过 ``Setup → Save setup...`` 保存串口配置，供下次打开时使用。
+
+开始启动
+~~~~~~~~
+
+``CON1`` 接通后如果已经错过开机日志，在 Tera Term 保持串口连接的情况下，按一下底板的复位按钮 ``SW1``，从头观察启动过程。
+
+看到 ``Hit any key to stop autoboot`` 时，等待倒计时结束，开发板会自动启动。需要检查 U-Boot 时，在倒计时结束前按任意键进入命令行。
+
+启动信息
+--------
+
+TF-A 和 U-Boot
+~~~~~~~~~~~~~~
+
+串口先输出 TF-A 的 ``BL2`` 和 ``BL31`` 日志，随后出现 U-Boot 横幅。以下节选对应 PI260 发布固件，版本后缀和编译时间随固件版本变化。
+
+.. code-block:: text
+
+   NOTICE:  BL2: v2.10.5(release):bfd0a7a
+   NOTICE:  BL2: Booting BL31
+
+   U-Boot 2024.07-g606c6916 (Nov 25 2026 - 08:32:39 +0000)
+
+   Model: MYZR RZ/V2N DIMM260 Evaluation Kit
+   MMC:   mmc`15c00000: 0, mmc`15c10000: 1
+   Hit any key to stop autoboot:
+
+``DRAM`` 行显示 U-Boot 可用的内存。系统保留区会占用部分空间，4 GiB 板卡可能显示约 3.9 GiB。``MMC`` 行中的设备 0 是板载 eMMC，设备 1 对应 microSD。
+
+如果进入了 U-Boot 命令行，可以执行以下命令查看版本、内存、存储设备和启动环境。
+
+.. code-block:: text
+
+   version
+   bdinfo
+   mmc list
+   printenv bootmode image fdtfile bootcmd_normal
+
+使用默认文件名时，正常启动会从 eMMC 第一分区 ``mmc 0:1`` 的 ext4 根目录加载 ``Image`` 和 ``myzr-rzv2n-pi260.dtb``。Linux 随后挂载第二分区 ``/dev/mmcblk0p2`` 作为根文件系统。
+
+需要检查第一分区或手动继续从 eMMC 启动时，在 U-Boot 中执行以下命令。
+
+.. code-block:: text
+
+   ext4ls mmc 0:1 /
+   run bootcmd_normal
+
+Linux 内核和系统
+~~~~~~~~~~~~~~~~
+
+``Starting kernel ...`` 表示 U-Boot 已将控制权交给 Linux。随后可从 ``Linux version`` 查看内核版本，从 ``Machine model`` 查看设备树提供的型号字符串。
+
+.. code-block:: text
+
+   Starting kernel ...
+
+   [    0.000000] Linux version 6.1.141-cip43-yocto-standard ...
+   [    0.000000] Machine model: MYZR RZ/V2N DIMM200 Evaluation Kit
+
+当前发布 DTB 的 ``Machine model`` 含 ``DIMM200``。登录后，可通过设备树兼容字符串 ``renesas,myzr-rzv2n-pi260`` 核对板型。
+
+根文件系统和系统服务启动后，串口出现 Linux 登录提示。配套 Weston 镜像使用 Poky 5.0.11，主机名为 ``myzr-rzv2n-pi260``。
+
+开发板登录
+----------
+
+在 ``myzr-rzv2n-pi260 login:`` 后输入 ``root`` 并按回车。配套发布镜像的串口 root 账户初始密码为空。使用自己的镜像，或已经设置过密码时，输入对应的密码。
+
+.. code-block:: text
+
+   myzr-rzv2n-pi260 login: root
+   root`myzr-rzv2n-pi260:~#
+
+登录后，在开发板的 Linux 终端执行以下命令。
+
+.. code-block:: sh
+
+   uname -r
+   tr '\000' '\n' < /proc/device-tree/compatible
+   grep -E 'MemTotal|MemAvailable' /proc/meminfo
+   findmnt -n -o SOURCE,FSTYPE /
+
+正常从配套 eMMC 系统启动时，``uname -r`` 的输出以 ``6.1.141`` 开头，兼容字符串包含 ``myzr-rzv2n-pi260``，根文件系统为 ``/dev/mmcblk0p2``，类型为 ``ext4``。
+
+需要设置或修改 root 密码时，在开发板上运行 ``passwd``，按提示输入两次新密码。输入期间终端会隐藏字符。
+
+.. code-block:: sh
+
+   passwd
+
+启动异常排查
+------------
+
+.. list-table::
+   :header-rows: 1
+   :widths: 34 66
+
+   * - 串口现象
+     - 检查方法
+   * - 无输出或乱码
+     - 检查 5 V 供电、Type-C 数据线和 CH340 的 COM 口。确认串口为 115200 bit/s、8N1、无流控，再按 ``SW1``。
+   * - 出现 ``Training failed.``
+     - 确认板载内存容量，并使用同一套固件中的 BL2 和 FIP 重新烧录。参见 :doc:`刷机手册`。
+   * - 出现 ``bad CRC, using default environment``
+     - U-Boot 已使用默认环境。继续观察能否正常启动。需要核对启动项时，按键进入 U-Boot 后运行 ``printenv bootmode image fdtfile``。
+   * - U-Boot 无法加载内核或设备树
+     - 在 U-Boot 执行 ``ext4ls mmc 0:1 /``，确认第一分区根目录中有 ``Image`` 和 ``myzr-rzv2n-pi260.dtb``。
+   * - Linux 持续等待 ``/dev/mmcblk0p2``
+     - 核对 eMMC 第二分区是否已恢复系统。如果需要重新恢复，参见 :doc:`刷机手册`。
+   * - 出现 ``MYZR factory recovery (RAM)``
+     - 当前进入了内存恢复环境。若只需要正常启动，在 3 秒内按键进入维护终端，再检查是否插有恢复介质以及 eMMC 启动文件是否齐全。
