@@ -6,8 +6,667 @@
    }
    </style>
 
-
 软件开发指导
 ============
 
+本指南适用于 MYZR-RZV2N-PI260 的 Linux 6.1.141 BSP。使用 Yocto 编译完整固件和 SDK。修改内核、设备树或开发 Linux 应用时，也可以使用交叉编译 SDK 单独编译。
 
+从哪里开始
+----------
+
+- **第一次使用开发板**。先用配套固件完成刷机，确认可以进入 Linux，再编译和验证自己的程序。参见 :doc:`刷机手册`。
+- **开发 Linux 应用**。从 :ref:`pi260-sdk-install` 开始，然后按 :ref:`pi260-hello` 编译和运行示例。交叉编译指在 x86_64 电脑上生成能在 ARM64 开发板上运行的程序。
+- **修改设备树或内核驱动**。先完成 :ref:`pi260-sdk-install`，再按 :ref:`pi260-kernel-build` 操作。DTB 是设备树源码的二进制文件，Linux 用它识别板上的硬件。
+- **修改启动固件、系统软件包或制作完整固件**。从 :ref:`pi260-workspace` 开始，再执行 Yocto 集成编译。
+
+除明确标注「开发板」或「U-Boot」的步骤外，命令都在 Linux 编译主机的 Bash 终端执行。U-Boot 是上电后、Linux 启动前出现的引导程序。
+
+``$HOME`` 是当前用户的主目录，``PROJECT`` 是本指南使用的工作目录。同一节的命令按顺序执行。一条命令报错时，先处理报错再继续。新开终端后，重新设置变量并加载对应的编译环境。
+
+.. _pi260-workspace:
+
+准备工作目录
+------------
+
+下载发布资料
+~~~~~~~~~~~~
+
+打开网盘到 ``3.软件资料/linux-6.1.141`` 文件夹，下载 ``3.1-源码``。如需使用发布版交叉编译 SDK，一并下载 ``3.2-工具``。
+
+.. hint::
+   
+   等待下载时，可以先在 Linux 编译主机上检查系统和磁盘空间、安装依赖并创建工作目录。下载完成后，再复制发布资料到编译主机。
+
+检查主机与安装依赖
+~~~~~~~~~~~~~~~~~~
+
+在 x86_64 Linux 主机上用普通用户编译。以下软件包安装命令以 Ubuntu 或 Debian 为例。先确认架构和工作目录所在文件系统的可用空间。
+
+.. code-block:: bash
+
+   uname -m
+   df -h "$HOME"
+
+第一条命令应输出 ``x86_64``。第二条命令的 ``Avail`` 一列显示剩余空间。
+
+Yocto 首次编译会解压源码、编译主机工具并生成中间文件。建议从至少 100 GiB 的本地 Linux 磁盘可用空间起步。
+
+.. code-block:: bash
+
+   sudo apt update
+   sudo apt install gcc build-essential bc bison flex libssl-dev libelf-dev
+   sudo apt install gawk wget git diffstat unzip texinfo chrpath socat cpio
+   sudo apt install python3 python3-pip python3-pexpect python3-git python3-jinja2 python3-subunit
+   sudo apt install xz-utils debianutils iputils-ping zstd liblz4-tool file
+   sudo apt install locales libacl1 bmap-tools lz4 p7zip-full rsync nano less
+   sudo locale-gen en_US.UTF-8
+
+安装完成后检查语言环境，输出中应包含 ``en_US.utf8`` 或同等写法。
+
+.. code-block:: bash
+
+   locale -a | grep -i 'en_US'
+
+复制发布资料到编译主机
+~~~~~~~~~~~~~~~~~~~~~~
+
+**第一步，创建项目目录**
+
+.. code-block:: bash
+
+   PROJECT="$HOME/my-work/rzv2n-linux-6.1.141"
+   mkdir -p "$PROJECT"
+   cd "$PROJECT"
+
+**第二步，复制源码资料**
+
+下载完成后，可通过可移动存储设备或共享目录把下载的 ``3.1-源码`` 复制到 Linux 编译主机的项目目录。
+
+如果已经下载了 ``3.2-工具``，也可复制 ``3.2-工具`` 中的 ``poky`` 文件夹到项目目录，供后面安装 SDK 使用。
+
+解压下载缓存
+~~~~~~~~~~~~
+
+确认 ``3.1-源码`` 中有一份基线包和一份与发布版本对应的增量包。参照以下方式解压文件：
+
+.. code-block:: bash
+
+   cd "$PROJECT"
+   ls -lh 3.1-源码/oss_pkg_rzv_v8.00*.7z
+   7z x 3.1-源码/oss_pkg_rzv_v8.00.7z
+   7z x 3.1-源码/oss_pkg_rzv_v8.00-delta-*.7z
+   du -sh downloads
+
+.. hint::
+
+   确认两次解压均显示 ``Everything is Ok``。两个包中的缓存文件合并到 ``downloads/``，后续编译可直接复用。
+
+解压并恢复源码
+~~~~~~~~~~~~~~
+
+**第一步，解压四个源码包**
+
+在尚未创建 ``tfa/``、``uboot/``、``kernel/`` 和 ``yocto/`` 的目录中执行下面的命令进行解压。如果已经有源码目录，先移走原目录。
+
+.. code-block:: bash
+
+   tar -xzf 3.1-源码/rzv2n-tfa-6.1.141.*.*.tar.gz
+   tar -xzf 3.1-源码/rzv2n-uboot-6.1.141.*.*.tar.gz
+   tar -xzf 3.1-源码/rzv2n-kernel-6.1.141.*.*.tar.gz
+   tar -xzf 3.1-源码/rzv2n-yocto-6.1.141.*.*.tar.gz
+   ls -ld tfa/.git uboot/.git kernel/.git yocto/.git
+
+**第二步，从 Git 恢复工作树**
+
+解压后，每个组件目录里只有隐藏的 ``.git`` 目录。Git 提交中保存了源码，用下面的命令把四个仓库的 ``HEAD`` 提交展开成可编译的文件。
+
+.. code-block:: bash
+
+   git -C tfa reset --hard HEAD
+   git -C uboot reset --hard HEAD
+   git -C kernel reset --hard HEAD
+   git -C yocto reset --hard HEAD
+
+.. important::
+
+   只在本次刚解压的源码仓库中执行。``git reset --hard HEAD`` 会覆盖已跟踪文件中的未提交修改。
+
+恢复成功时，每个仓库会输出一行 ``HEAD is now at ...`` 或相应的中文提示。
+
+**第三步，检查工作目录**
+
+最终目录如下。避免解压后出现 ``kernel/kernel/`` 这类多套一层的目录。
+
+.. code-block:: text
+
+   rzv2n-linux-6.1.141/
+   ├── 3.1-源码/         # 发布的源码包和缓存包
+   ├── poky/             # 可选，独立交叉编译 SDK 的安装目录
+   ├── downloads/        # Yocto 下载缓存
+   ├── tfa/              # TF-A 源码
+   ├── uboot/            # U-Boot 源码
+   ├── kernel/           # Linux 内核源码
+   └── yocto/            # Yocto 图层和 yocto/poky 编译入口
+
+集成编译
+--------
+
+初始化 Yocto
+~~~~~~~~~~~~
+
+在新的 Bash 中进入工作目录并加载编译环境。运行 ``source`` 会设置当前终端的 BitBake 环境，并把当前目录切换到 ``build/``。每次新开终端都执行这一段。
+
+.. code-block:: bash
+
+   PROJECT="$HOME/my-work/rzv2n-linux-6.1.141"
+   cd "$PROJECT"
+   source yocto/poky/oe-init-build-env build
+   pwd
+
+.. hint::
+
+   执行 pwd 后，显示的路径应当以 ``build`` 结尾。
+
+编译整套固件
+~~~~~~~~~~~~
+
+**第一步，选择 DDR 容量**
+
+从订单或板卡配置记录确认板载内存。BL2 在 Linux 启动前初始化内存，容量应与板卡实物一致。
+
+4 GiB 板卡执行以下命令。
+
+.. code-block:: bash
+
+   export DDR_SIZE_GB=4
+
+8 GiB 板卡执行以下命令。
+
+.. code-block:: bash
+
+   export DDR_SIZE_GB=8
+
+设置后检查生效的容量。
+
+.. code-block:: bash
+
+   bitbake -e trusted-firmware-a | grep '^DDR_SIZE_GB='
+
+确认输出的容量与板卡一致。
+
+**第二步，启动编译**
+
+.. code-block:: bash
+
+   bitbake core-image-weston
+
+``core-image-weston`` 编译带 Weston 图形环境的系统，并带入启动固件打包和 Flash Writer。
+
+.. hint::
+    
+    首轮编译时间受主机性能、磁盘和下载速度影响。终端会持续输出任务进度，末尾的 ``Tasks Summary`` 应显示所有任务成功。
+
+**第三步，编译产物路径**
+
+编译完成后，目标文件位于 ``$PROJECT/build/tmp/deploy/images/myzr-rzv2n-pi260`` 目录。
+
+.. code-block:: bash
+
+   ls -lh "$PROJECT/build/tmp/deploy/images/myzr-rzv2n-pi260"
+
+按组件编译
+~~~~~~~~~~
+
+在同一 Yocto 编译环境里按改动选择一条命令。新开过终端时，先加载编译环境并设置板卡对应的 ``DDR_SIZE_GB``。
+
+.. code-block:: bash
+
+   bitbake trusted-firmware-a      # 编译 TF-A
+   bitbake u-boot                  # 编译 U-Boot
+   bitbake firmware-pack           # 生成刷机用 BL2/FIP
+   bitbake virtual/kernel          # 编译内核、常规设备树和模块
+   bitbake -c populate_sdk core-image-weston   # 生成交叉编译工具安装包
+
+修改 U-Boot 后，运行 ``firmware-pack`` 更新对应的刷机文件。
+
+检查编译产物
+~~~~~~~~~~~~
+
+固件位于 ``build/tmp/deploy/images/myzr-rzv2n-pi260/``，SDK 安装程序位于 ``build/tmp/deploy/sdk/``。
+
+.. list-table::
+   :header-rows: 1
+   :widths: 52 48
+
+   * - Yocto 部署产物
+     - 用途或刷机包文件名
+   * - ``bl2_bp_mmc-myzr-rzv2n-pi260.bin``、``fip-myzr-rzv2n-pi260.bin``
+     - eMMC 启动固件，保留原文件名。
+   * - ``bl2_bp_mmc-myzr-rzv2n-pi260.srec``、``fip-myzr-rzv2n-pi260.srec``
+     - 串口刷写使用，搭配 ``Flash_Writer_SCIF_RZV2N_DEV_LPDDR4X.mot``。
+   * - ``Image``、``myzr-rzv2n-pi260.dtb``
+     - Linux 内核和板级设备树，保留原文件名。
+   * - ``modules-myzr-rzv2n-pi260.tgz``
+     - 内核模块，刷机包中命名为 ``modules-myzr-rzv2n.tgz``。
+   * - ``core-image-weston-myzr-rzv2n-pi260.rootfs.tar.gz``
+     - Weston 根文件系统，刷机包中命名为 ``rootfs-myzr-rzv2n-weston.tar.gz``。
+
+可以执行以下命令查看刚编译的文件。``ls -lh`` 中出现 ``->`` 表示该文件是指向具体编译版本的符号链接。复制到刷机包时，使用 ``cp -L`` 复制它指向的实际文件。
+
+.. code-block:: bash
+
+   DEPLOY="$PROJECT/build/tmp/deploy/images/myzr-rzv2n-pi260"
+   ls -lht "$DEPLOY" | head -30
+   ls -lh "$PROJECT/build/tmp/deploy/sdk/"*.sh
+
+最后一条命令在生成 SDK 后执行。若只编译了某个组件，部署目录只会更新对应产物。
+
+独立编译
+--------
+
+.. _pi260-sdk-install:
+
+安装交叉编译 SDK
+~~~~~~~~~~~~~~~~
+
+**第一步，定位安装程序**
+
+下面默认从已复制到项目目录的 ``3.2-工具/poky`` 安装程序。若使用 Yocto 生成的 SDK，执行注释中的路径设置。
+
+.. code-block:: bash
+
+   PROJECT="$HOME/my-work/rzv2n-linux-6.1.141"
+   sdk_file=rz-vlp-glibc-x86_64-core-image-weston-cortexa55-myzr-rzv2n-pi260-toolchain-5.0.11.sh
+   ls -lh "$PROJECT/poky/$sdk_file"
+
+只做应用开发时，可使用发布版安装程序直接进入下一步。
+
+**第二步，安装 SDK**
+
+.. code-block:: bash
+
+   bash "$sdk_dir/$sdk_file" -d "$PROJECT/poky"
+
+安装程序显示 ``Proceed [Y/n]?`` 后，输入 ``Y`` 并按回车。安装成功后运行以下命令检查环境脚本和目标库目录。
+
+.. code-block:: bash
+
+   ls -l "$PROJECT/poky/environment-setup-cortexa55-poky-linux"
+   ls -ld "$PROJECT/poky/sysroots"
+
+**第三步，加载 SDK 环境**
+
+打开一个用于独立编译的新 Bash 终端，加载 SDK 环境并检查目标架构。每次新开终端都执行这一段。
+
+.. code-block:: bash
+
+   PROJECT="$HOME/my-work/rzv2n-linux-6.1.141"
+   source "$PROJECT/poky/environment-setup-cortexa55-poky-linux"
+   $CC -dumpmachine
+
+命令应输出 ``aarch64-poky-linux``。SDK 会设置编译器、目标 sysroot、``ARCH`` 和 ``CROSS_COMPILE``。
+
+.. _pi260-kernel-build:
+
+编译内核与设备树
+~~~~~~~~~~~~~~~~
+
+内核配置来自 ``arch/arm64/configs/defconfig``，编译过程文件写入 ``kernel/build/``。首次配置或需要恢复默认值时运行 ``defconfig``。已有配置需要随源码更新时，用下面的命令保留已有选项，然后从第二步继续。
+
+.. code-block:: bash
+
+   cd "$PROJECT/kernel"
+   make O=build ARCH=arm64 olddefconfig
+
+**第一步，生成配置文件**
+
+.. code-block:: bash
+
+   cd "$PROJECT/kernel"
+   make O=build ARCH=arm64 defconfig
+   test -s build/.config && echo "Kernel config ready"
+
+**第二步，编译内核和模块**
+
+.. code-block:: bash
+
+   make O=build ARCH=arm64 -j"$(nproc)" Image modules
+
+``O=build`` 让编译结果进入 ``kernel/build/``，``-j"$(nproc)"`` 使用主机可用的 CPU 并行编译。主机内存紧张时可以改用 ``-j2``。成功后检查内核文件。
+
+.. code-block:: bash
+
+   ls -lh build/arch/arm64/boot/Image
+
+**第三步，编译设备树**
+
+.. code-block:: bash
+
+   make O=build ARCH=arm64 renesas/myzr-rzv2n-pi260.dtb
+   make O=build ARCH=arm64 renesas/myzr-rzv2n-pi260-j4-led.dtb
+
+常规启动使用 ``myzr-rzv2n-pi260.dtb``，J4 GPIO 测试使用 ``myzr-rzv2n-pi260-j4-led.dtb``。日常修改板级配置时，在 ``kernel/`` 中打开设备树源码。
+
+.. code-block:: bash
+
+   nano arch/arm64/boot/dts/renesas/myzr-rzv2n-pi260.dts
+
+保存后重新执行第三步，并检查修改和输出时间。
+
+.. code-block:: bash
+
+   git diff -- arch/arm64/boot/dts/renesas/myzr-rzv2n-pi260.dts
+   ls -lh build/arch/arm64/boot/dts/renesas/myzr-rzv2n-pi260*.dtb
+
+.. code-block:: text
+
+   kernel/build/arch/arm64/boot/Image
+   kernel/build/arch/arm64/boot/dts/renesas/myzr-rzv2n-pi260.dtb
+   kernel/build/arch/arm64/boot/dts/renesas/myzr-rzv2n-pi260-j4-led.dtb
+
+安装并打包模块
+~~~~~~~~~~~~~~
+
+在 ``kernel/`` 目录用新建的暂存目录安装模块。同一次编译的 ``Image`` 和模块归档一起使用。
+
+.. code-block:: bash
+
+   module_dir=$(mktemp -d "$PWD/build/modules.XXXXXX")
+   make O=build ARCH=arm64 modules_install INSTALL_MOD_PATH="$module_dir"
+   tar -czf build/modules-myzr-rzv2n.tgz -C "$module_dir" lib
+   make -s O=build ARCH=arm64 kernelrelease
+   tar -tzf build/modules-myzr-rzv2n.tgz | head
+
+归档列表中应有 ``lib/modules/<内核版本>/``。模块暂存目录和压缩包都在 ``kernel/build/`` 下，之后整理编译结果时可一并清理暂存目录。
+
+将模块与同一次编译的 ``Image`` 配套使用。上板后按 :ref:`pi260-board-check` 检查 ``/lib/modules/`` 下的版本目录。
+
+.. _pi260-hello:
+
+交叉编译 Linux 应用
+~~~~~~~~~~~~~~~~~~~
+
+在已加载 SDK 的主机终端中使用 ``$CC``。先创建示例目录，再编写并编译程序。
+
+.. code-block:: bash
+
+   mkdir -p "$PROJECT/examples/hello"
+   cd "$PROJECT/examples/hello"
+   cat > hello.c <<'EOF'
+   #include <stdio.h>
+
+   int main(void)
+   {
+       puts("Hello, MYZR-RZV2N-PI260");
+       return 0;
+   }
+   EOF
+   $CC $CFLAGS hello.c $LDFLAGS -o hello
+   file hello
+
+确认 ``file hello`` 的输出包含 ``ARM aarch64``。
+
+#. 在编译主机上插入已挂载的 U 盘，按容量找到对应分区，记下 ``MOUNTPOINT``。
+
+   .. code-block:: bash
+
+      lsblk -o NAME,SIZE,FSTYPE,MOUNTPOINT
+
+   输入实际挂载路径后复制文件。复制成功后卸载 U 盘，再将它插入开发板。
+
+   .. code-block:: bash
+
+      read -er -p '请输入 U 盘的挂载路径: ' usb_dir
+
+   .. code-block:: bash
+
+      mountpoint -q "$usb_dir" && cp -- "$PROJECT/examples/hello/hello" "$usb_dir/"
+      sync
+      umount "$usb_dir"
+
+#. 从串口登录开发板，根据容量和文件系统确认 U 盘分区。
+
+   .. code-block:: bash
+
+      lsblk -o NAME,SIZE,FSTYPE,MOUNTPOINT
+
+   如果 U 盘已经挂载，输入 ``MOUNTPOINT`` 列显示的路径，复制文件到 ``/tmp/``。
+
+   .. code-block:: bash
+
+      echo '请输入 U 盘的挂载路径'
+      read -r usb_dir
+
+   .. code-block:: bash
+
+      mountpoint -q "$usb_dir" && cp -- "$usb_dir/hello" /tmp/hello
+
+#. 如果分区尚未挂载，以 root 登录开发板后执行下面的命令。这里以 ``/dev/sda1`` 为例，请替换为上一条中确认的 U 盘分区。
+
+   .. code-block:: bash
+
+      mkdir -p /mnt/hello-usb
+      mount -o ro /dev/sda1 /mnt/hello-usb && cp /mnt/hello-usb/hello /tmp/hello
+      mountpoint -q /mnt/hello-usb && umount /mnt/hello-usb
+
+在开发板的 Linux 串口终端运行示例。
+
+.. code-block:: bash
+
+   chmod +x /tmp/hello
+   /tmp/hello
+
+屏幕应显示 ``Hello, MYZR-RZV2N-PI260``。这个例子验证了主机上的交叉编译和目标板上的运行环境。
+
+更新固件与验证
+--------------
+
+整理 USB 刷机文件
+~~~~~~~~~~~~~~~~~
+
+USB 刷机以发布资料中的 ``1.2-固件/Linux-6.1.141/`` 为基础。使用发布包配套的 ``myzr-reset-apply`` 和 ``rootfs-myzr-rzv2n-update.tar.gz``。
+
+**第一步，创建固件副本**
+
+输入原始 ``Linux-6.1.141`` 固件目录的完整路径。下面的命令会将内容复制到一个新的测试目录，并显示目录路径。
+
+.. code-block:: bash
+
+   read -er -p '请输入原厂固件目录的完整路径: ' firmware_source
+
+.. code-block:: bash
+
+   DEPLOY="$PROJECT/build/tmp/deploy/images/myzr-rzv2n-pi260"
+   ls -lh "$firmware_source/Image"
+   firmware_dir=$(mktemp -d "$PROJECT/firmware-test.XXXXXX") && cp -a -- "$firmware_source/." "$firmware_dir/"
+   ls -lh "$firmware_dir/Image"
+
+最后一条命令应列出固件副本中的 ``Image``。如果命令报错，先检查源目录和磁盘剩余空间。
+
+**第二步，替换本次重新编译的组件**
+
+按本次修改选择下面的命令。可以先用 ``ls -lht "$DEPLOY" | head -30`` 核对产物的版本和时间。
+
+**更新恢复环境**。完成 ``bitbake myzr-reset-ramfs`` 后执行以下命令。
+
+.. code-block:: bash
+
+   cp -L "$DEPLOY/myzr-reset-ramfs-myzr-rzv2n-pi260.cpio.gz.u-boot" "$firmware_dir/myzr-reset-ramfs"
+
+**更新 Yocto 内核、设备树和模块**。完成 ``bitbake virtual/kernel`` 后执行以下命令。仅改动设备树时，只需执行复制 DTB 的一行。
+
+.. code-block:: bash
+
+   cp -L "$DEPLOY/Image" "$firmware_dir/"
+   cp -L "$DEPLOY/myzr-rzv2n-pi260.dtb" "$firmware_dir/"
+   cp -L "$DEPLOY/modules-myzr-rzv2n-pi260.tgz" "$firmware_dir/modules-myzr-rzv2n.tgz"
+
+**更新独立编译的内核、设备树和模块**。完成内核编译和模块打包后执行以下命令。如果只修改了设备树，只需复制 DTB。
+
+.. code-block:: bash
+
+   kernel_out="$PROJECT/kernel/build"
+   cp -- "$kernel_out/arch/arm64/boot/Image" "$firmware_dir/"
+   cp -- "$kernel_out/arch/arm64/boot/dts/renesas/myzr-rzv2n-pi260.dtb" "$firmware_dir/"
+   cp -- "$kernel_out/modules-myzr-rzv2n.tgz" "$firmware_dir/"
+
+如果 Weston 系统依赖独立编译未生成的 Yocto 驱动模块，使用 Yocto 重建完整镜像及其配套驱动。
+
+**更新 Weston 根文件系统**。完成 ``bitbake core-image-weston`` 后复制系统归档。如果本次同时修改了内核，也更新 ``Image``、DTB 和模块。
+
+.. code-block:: bash
+
+   cp -L "$DEPLOY/core-image-weston-myzr-rzv2n-pi260.rootfs.tar.gz" "$firmware_dir/rootfs-myzr-rzv2n-weston.tar.gz"
+
+**更新 BL2 和 FIP**。使用之前按内存容量归档的启动固件。下例使用 4 GiB，8 GiB 板卡改用 ``boot-8GiB``。
+
+.. code-block:: bash
+
+   boot_archive="$PROJECT/boot-4GiB"
+   cp -- "$boot_archive"/bl2_bp_mmc-myzr-rzv2n-pi260.{bin,srec} "$firmware_dir/"
+   cp -- "$boot_archive"/fip-myzr-rzv2n-pi260.{bin,srec} "$firmware_dir/"
+
+要让新 BL2 和 FIP 在上电时生效，还需按 :doc:`刷机手册` 的「刷新 BOOT」章节，用串口 Flash Writer 烧录对应的 ``.srec`` 文件。
+
+**第三步，生成并检查校验清单**
+
+``.manifest`` 记录 Yocto 镜像内的软件包。``checksums.sha256`` 用于在 Linux 主机上校验固件文件。原始固件的校验清单应在替换文件前检查。
+
+.. code-block:: bash
+
+   (cd "$firmware_source" && sha256sum -c checksums.sha256)
+
+替换完成后，在固件副本中为实际文件重新生成校验清单。以下命令会排除旧的校验清单和隐藏文件。
+
+.. code-block:: bash
+
+   cd "$firmware_dir"
+   find . -maxdepth 1 -type f ! -name '.*' ! -name 'checksums.sha256*' -exec sha256sum --binary -- {} + > checksums.sha256.new
+   sha256sum -c checksums.sha256.new && mv -- checksums.sha256.new checksums.sha256
+
+.. _pi260-board-check:
+
+上板验证
+~~~~~~~~
+
+**第一步，将文件复制到 U 盘**
+
+在编译主机插入已挂载的 FAT32 U 盘。先按容量找到 U 盘第一分区，确认 ``FSTYPE`` 为 ``vfat``，再记下 ``MOUNTPOINT``。
+
+.. code-block:: bash
+
+   lsblk -o NAME,SIZE,FSTYPE,MOUNTPOINT
+
+输入该挂载路径。复制成功后，命令会同步数据并卸载 U 盘。拔出后插到开发板的 J2 USB Host 口。
+
+.. code-block:: bash
+
+   read -er -p '请输入 FAT32 U 盘第一分区的挂载路径: ' usb_dir
+
+.. code-block:: bash
+
+   mountpoint -q "$usb_dir" && cp -- "$firmware_dir/"* "$usb_dir/"
+   sync
+   umount "$usb_dir"
+
+**第二步，在 U-Boot 中启动恢复**
+
+USB 恢复会重新分区并清除 eMMC 用户区数据。先备份板上需要保留的文件，再按 :doc:`刷机手册` 设置拨码并连接串口。
+
+在 U-Boot 倒计时时按键进入命令行，执行以下命令。
+
+.. code-block:: text
+
+   run bootcmd_usb
+
+出现 ``MYZR[RESET] Info: System reset completed successfully.`` 后，拔出 U 盘。在开发板 Linux 维护终端执行以下命令重启。
+
+.. code-block:: bash
+
+   reboot
+
+**第三步，在开发板 Linux 中检查**
+
+重新从串口登录，并执行以下命令。
+
+.. code-block:: bash
+
+   tr '\0' '\n' < /proc/device-tree/compatible
+   uname -r
+   ls "/lib/modules/$(uname -r)"
+
+设备树兼容字符串应包含 ``myzr-rzv2n-pi260``。将 ``uname -r`` 和编译时记录的内核版本对照，并检查模块目录是否存在。
+
+外设功能验证参见 :doc:`测试手册`。
+
+常见问题
+--------
+
+找不到 BitBake
+~~~~~~~~~~~~~~
+
+打开 Bash，重新加载 Yocto 环境并检查版本。
+
+.. code-block:: bash
+
+   PROJECT="$HOME/my-work/rzv2n-linux-6.1.141"
+   cd "$PROJECT"
+   source yocto/poky/oe-init-build-env "$PROJECT/build"
+   bitbake --version
+
+下载或编译任务失败
+~~~~~~~~~~~~~~~~~~
+
+先从终端记录第一个 ``ERROR:`` 和它给出的任务日志路径。输入该路径后，用 ``less`` 查看日志。按 ``/`` 搜索 ``error``，按 ``q`` 退出。
+
+.. code-block:: bash
+
+   read -er -p '请输入任务日志的完整路径: ' task_log
+
+.. code-block:: bash
+
+   less "$task_log"
+
+若失败任务为 ``do_fetch``，在已加载 Yocto 的终端检查缓存位置。若失败原因是磁盘空间不足，检查容量和索引数量。
+
+.. code-block:: bash
+
+   bitbake -e trusted-firmware-a | grep '^DL_DIR='
+   ls -ld "$PROJECT/downloads"
+   df -h "$PROJECT"
+   df -i "$PROJECT"
+
+修正报错后，重新执行刚才失败的 ``bitbake`` 命令。
+
+交叉编译器找不到或架构错误
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+打开新的 Bash 终端，检查 SDK 环境脚本并重新加载。最后一条命令应输出 ``aarch64-poky-linux``。
+
+.. code-block:: bash
+
+   PROJECT="$HOME/my-work/rzv2n-linux-6.1.141"
+   ls -l "$PROJECT/poky/environment-setup-cortexa55-poky-linux"
+   source "$PROJECT/poky/environment-setup-cortexa55-poky-linux"
+   $CC -dumpmachine
+
+启动停在 DDR training
+~~~~~~~~~~~~~~~~~~~~~
+
+从板卡配置记录核对内存容量。在已加载 Yocto 的终端查看当前编译的 DDR 设置，并检查该容量目录下成对保存的 BL2 和 FIP。
+
+.. code-block:: bash
+
+   bitbake -e trusted-firmware-a | grep '^DDR_SIZE_GB='
+   ls -lh "$PROJECT/boot-4GiB/"     # 8 GiB 板卡查看 boot-8GiB
+
+内核模块报 Invalid module format
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+在开发板 Linux 中检查内核版本和最近的内核日志，使用同一次编译的内核和模块重新部署。
+
+.. code-block:: bash
+
+   uname -r
+   ls -ld "/lib/modules/$(uname -r)"
+   dmesg | tail -30
