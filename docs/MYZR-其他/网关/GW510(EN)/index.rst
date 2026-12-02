@@ -1,14 +1,11 @@
-MYZR-SSD2351-GW510(EN)
+MYZR-SSD2351-GW510
 =======================
 
 .. toctree:: 
    :maxdepth: 2
    
-   Product Ordering Information
-   Platform Introduction
-   Product Introduction
-   Boot Manual
+   Ordering Information
+   Platform Overview
+   Product Overview
+   Getting Started
    Test Guide
-   Programming Guide
-   Hardware Development Guide
-   Software Manual
