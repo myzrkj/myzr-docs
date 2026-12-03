@@ -68,7 +68,7 @@ Processor Block Diagram
    :alt: 处理器框图
    :width: 100%
 
-Processor Specificationskua
+Processor Specifications
 ------------------------
 
 .. raw:: html

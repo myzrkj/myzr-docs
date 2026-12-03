@@ -7,7 +7,7 @@
    </style>
 
 Software Development Guide
-=========================
+==========================
 
 Development Environment
 -----------------------
@@ -372,7 +372,7 @@ Compile Kernel Separately
       ./build.sh kernel
 
 Compile Recovery Separately
-~~~~~~~~~~~~~~~~~~~~~~~~~~
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Enter the following command in the SDK root directory:
 
@@ -412,6 +412,128 @@ Package update.img
 After completing the above operations, follow the flashing manual to re-flash the firmware.
 
 Finally, remind the user to re-flash and test.
+
+Android Build Guide
+-------------------
+
+Build Host Requirements
+~~~~~~~~~~~~~~~~~~~~~~~
+
+1. Use a Linux host for the build. Ubuntu 20.04 is recommended.
+2. The host needs internet access because the build downloads some files.
+
+Download the Source Package
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+1. Download all parts of the source archive from the cloud drive and combine them to obtain ``MYZR-RK3568PI_Android11_20250716.tar.bz2``.
+2. Create the build directory.
+
+   .. code-block:: shell
+
+      mkdir ~/my-work/rk3568/05_android -p
+
+3. Place the source archive in this directory and extract it.
+
+   .. code-block:: shell
+
+      tar xvf MYZR-RK3568PI_Android11_20250716.tar.bz2  -C ~/my-work/rk3568/05_android/
+
+Configure the Build Environment
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+1. Set up the environment each time you open a new terminal.
+2. Change to the ``RK356X_Android11`` directory.
+3. Run the following command to configure the Java environment.
+
+   .. code-block:: shell
+
+      source javaenv.sh
+
+4. Run the following command to initialize the build environment.
+
+   .. code-block:: shell
+
+      source build/envsetup.sh
+
+5. Run the following command to select the build target.
+
+   .. code-block:: shell
+
+      lunch rk3568_r-userdebug
+
+Build the Full System
+~~~~~~~~~~~~~~~~~~~~~
+
+1. The full build includes the Linux kernel, U-Boot, Android, and recovery.
+2. Run the following command.
+
+   .. code-block:: shell
+
+      ./build.sh -AUCKu
+
+3. For reference, the build took about four hours on a 16-thread host.
+4. After a successful build, the images are available in ``rockdev/Image-rk3568_r/``. The ``update.img`` file bundles all the images.
+
+Build U-Boot Separately
+~~~~~~~~~~~~~~~~~~~~~~~
+
+1. To remove previously generated files before building, run the following commands.
+
+   .. code-block:: shell
+
+      cd u-boot/
+      make clean
+
+2. Return to the SDK root directory and build U-Boot.
+
+   .. code-block:: shell
+
+      cd ../
+      ./build.sh -U
+
+Build the Kernel Separately
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+1. To remove previously generated files before building, run the following commands.
+
+   .. code-block:: shell
+
+      cd kernel/
+      make clean
+
+2. Return to the SDK root directory and build the kernel.
+
+   .. code-block:: shell
+
+      cd ../
+      ./build.sh -CKA
+
+3. Alternatively, use the kernel build script.
+
+   .. code-block:: shell
+
+      cd kernel/
+      ./make.sh
+
+Build Android Separately
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+1. Run the following command from the SDK root directory.
+
+   .. code-block:: shell
+
+      ./build.sh -A
+
+Package update.img
+~~~~~~~~~~~~~~~~~~
+
+1. Package the images in ``rockdev`` into ``update.img``.
+2. Run the following command from the SDK root directory.
+
+   .. code-block:: shell
+
+      ./build.sh -u
+
 
 Development Guide
 -----------------
@@ -507,7 +629,7 @@ PWM
 On the RK3568 platform, the PWM hardware driver works through a counter and comparator: The APB bus clock source drives the counter to increment/decrement periodically after frequency division. When the preset period value is reached, it automatically resets to generate a basic signal; The comparator compares the counter value with the duty cycle threshold in real-time, outputs high/low levels, and switches between normal (high active) or inversed (low active) mode through the polarity control bit. The user layer controls PWM through the /sys/class/pwm interface or kernel APIs (such as pwm_config). The core layer manages controller resources through pwm_chip and registers interfaces. The low-level hardware adaptation layer needs to implement the pwm_ops operation set (including config, enable, etc.) to directly operate PWM registers for frequency, duty cycle, and enable configuration.
 
 2. PWM Device Tree Configuration (Taking PWM14_M0 as an example, corresponding to pin 12 on J14 expansion interface)
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 Configure clock and pins in rk3568.dtsi file:
 
@@ -608,7 +730,7 @@ UART
 ~~~~
 
 1. Device Tree Configuration (Taking UART3_M1 as an example, corresponding to pins 33 and 35 on J14 expansion interface)
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 .. code-block:: 
 
@@ -708,9 +830,9 @@ SPI
 The Linux SPI framework provides a standardized SPI device driver support system for the kernel, consisting of SPI Core, controller driver layer, device abstraction layer, and user space interface. As the framework hub, SPI Core manages the bus, registers devices, and maintains standard transmission APIs. It dynamically binds controllers and slave devices through spi_alloc_device() and spi_add_device(). Hardware-related SPI controller drivers need to implement low-level operations such as clock configuration and data transmission. Each controller corresponds to a struct spi_controller instance; connected slave devices are described through struct spi_device structures, including parameters such as device address, chip select, and communication mode. The core data transmission mechanism triggers the transmission callback function implemented by the controller through synchronous/asynchronous interfaces such as spi_sync(), supporting both DMA and interrupt transmission modes. The framework also exposes SPI interfaces to user space through /dev/spidev* device nodes, enabling hardware register operations from the application layer.
 
 2. SPI Device Tree Configuration (Taking SPI3_M1 as an example, miso and mosi correspond to pins 19 and 21 on J14 expansion interface)
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-.. code-block:: c++
+.. code-block:: text
 
    &spi3 {
        status = "okay";
