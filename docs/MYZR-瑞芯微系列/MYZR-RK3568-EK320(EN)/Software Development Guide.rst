@@ -264,8 +264,10 @@ Default User: tangb, UserName: myzr, Password: myzr2012
 
 Super User: root, UserName: root, Password: myzr2012
 
-Source Code Compilation
------------------------
+.. _source-code-compilation:
+
+Linux source code compilation
+---------------------------------
 
 Compilation Environment Requirements
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
