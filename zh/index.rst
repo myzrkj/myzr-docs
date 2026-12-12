@@ -4,6 +4,13 @@
 
 .. toctree::
    :maxdepth: 1
+   :caption: MYZR-晶晨系列
+
+   docs/MYZR-晶晨系列/MYZR-A311Y3-PI/index
+
+
+.. toctree::
+   :maxdepth: 1
    :caption: MYZR-进迭时空
 
    docs/MYZR-进迭时空/MYZR-K1-EK263/index
