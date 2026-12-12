@@ -1,0 +1,60 @@
+启动手册
+========
+
+从 eMMC 启动
+------------
+
+1. 确认板上已写入与硬件版本和内存配置匹配的固件。取下 TF 卡及 USB 下载线，保留 CON2 调试串口连接。
+2. 按 :doc:`QSG.快速开始` 设好调试串口。电源接 CON1，启动时松开 K2。
+3. 当串口出现 ``Hit any key to stop autoboot`` 时，等待倒计时结束，U-Boot 将继续启动 Linux。需要维护时，在倒计时内按键，看到 ``a9_by401#`` 后再输入 U-Boot 命令。执行 ``boot`` 继续按默认配置启动。
+4. Linux 提示符出现后执行以下命令，核对硬件标识、系统版本及挂载状态。
+
+.. code-block:: bash
+
+   tr '\000' '\n' < /proc/device-tree/compatible
+   uname -r
+   grep -E '^(PRETTY_NAME|VERSION_ID)=' /etc/os-release
+   findmnt -no SOURCE,FSTYPE /
+   for path in /factory /vendor /data; do findmnt "$path"; done
+   systemctl is-system-running
+   systemctl --failed --no-pager
+
+2026 年 12 月 12 日实测，该镜像使用内核 ``6.12.69-amlogic`` 和 Poky ``4.0.35``。根文件系统为 ``/dev/system`` 上的 ext4，系统状态为 ``running``，失败单元为 0。
+
+常用分区
+--------
+
+以下是本次测试镜像在 Linux 下的映射。烧录时按 :doc:`L61269-MFG.刷机手册` 使用 Amlogic 逻辑分区名。其他镜像的 Linux 分区节点应以板上 ``lsblk``、``findmnt`` 结果为准。
+
+.. list-table:: eMMC 分区与挂载点
+   :header-rows: 1
+
+   * - 逻辑分区
+     - Linux 节点
+     - 挂载点
+   * - factory
+     - ``/dev/mmcblk0p6``
+     - ``/factory``
+   * - tee
+     - ``/dev/mmcblk0p7``
+     - ``/tee`` （按需挂载）
+   * - boot
+     - ``/dev/mmcblk0p10``
+     - U-Boot 读取的启动镜像
+   * - vendor
+     - ``/dev/mmcblk0p11``
+     - ``/vendor``
+   * - system
+     - ``/dev/system``，对应 ``/dev/mmcblk0p12``
+     - ``/``
+   * - data
+     - ``/dev/data``，对应 ``/dev/mmcblk0p13``
+     - ``/data``
+
+启动异常排查
+------------
+
+- 没有串口输出时确认电源接 CON1、数据线接 CON2。若输出乱码，重新核对波特率和流控设置。
+- 有 U-Boot 日志但内核无法启动时，核对 ``_aml_dtb``、``boot`` 和 ``system`` 镜像是否来自同一构建。保留从上电起的串口日志。
+- 进入 Emergency Shell 时，查看 ``lsblk -f``、``findmnt`` 和 ``journalctl -xb``，核对 ``factory``、``vendor`` 的设备节点、文件系统和挂载记录。
+- 如需让主控进入下载模式，可在 U-Boot 执行 ``adnl``。板载 TF 接口的枚举检查见 :doc:`L61269-TM.测试手册`。当前启动验证覆盖 eMMC。

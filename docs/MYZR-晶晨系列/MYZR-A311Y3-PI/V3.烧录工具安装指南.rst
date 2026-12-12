@@ -1,0 +1,200 @@
+Amlogic USB Burning Tool V3 安装指导
+====================================
+
+本手册指导如何在 Windows 上安装烧录工具和 DNL 驱动，确认开发板已被识别，并处理工具启动或驱动安装失败的问题。首次安装请从第一节开始，已安装工具的用户可直接查看 :ref:`a311y3-v3-detect`。
+
+MYZR-A311Y3-PI 使用的工具版本见 :doc:`L61269-MFG.刷机手册`。
+
+.. contents:: 本页目录
+   :local:
+   :depth: 1
+
+安装前准备
+----------
+
+1. 从产品资料网盘下载 ``1.通用资料\1.3-工具``。
+
+2. 解压 ``V3_Tool_Setup.zip`` 到当前目录。
+
+.. hint::
+
+   | 安装时，安全软件可能将工具依赖的库文件误隔离，导致安装后无法启动。
+   | 建议安装前暂时关闭杀毒软件，使用 360 安全卫士时也可将防护弹窗设为“手动模式”。
+   | 如果遇到拦截，先核对安装包来源和提示中的程序路径，再按本机安全策略处理。
+
+安装 V3 烧录工具
+------------------
+
+双击 ``V3_setup_V3.*.*.exe`` 启动安装程序。
+
+.. image:: images/v3-tool/v3-installer.png
+   :alt: V3 安装程序的文件名示例
+   :align: center
+
+选择安装语言，例如“中文（简体）”，单击“确定”。
+
+.. image:: images/v3-tool/v3-language.png
+   :alt: 选择安装向导使用的语言
+   :align: center
+
+在安装向导欢迎页单击“下一步”。
+
+.. image:: images/v3-tool/v3-welcome.png
+   :alt: V3_Aml_Burn_Tool 安装向导欢迎页
+   :align: center
+
+选择安装位置。默认路径为 ``C:\Amlogic\Aml_Burn_Tool\V3``。如需更改，单击“浏览”选择目录。记下实际路径，手动安装驱动时需要使用其中的 ``Driver`` 文件夹。
+
+.. image:: images/v3-tool/v3-destination.png
+   :alt: 选择烧录工具安装目录
+   :align: center
+
+保留默认的开始菜单文件夹，单击“下一步”。
+
+.. image:: images/v3-tool/v3-start-menu.png
+   :alt: 选择开始菜单文件夹
+   :align: center
+
+按需勾选“创建桌面快捷方式”，单击“下一步”。
+
+.. image:: images/v3-tool/v3-shortcut.png
+   :alt: 选择是否创建桌面快捷方式
+   :align: center
+
+核对安装位置和附加任务，单击“安装”。安装程序复制文件后会自动启动设备驱动程序安装向导。
+
+.. image:: images/v3-tool/v3-install.png
+   :alt: 核对设置并开始安装
+   :align: center
+
+安装 DNL 驱动
+-------------
+
+在自动弹出的设备驱动程序安装向导中单击“下一步”。
+
+.. image:: images/v3-tool/v3-driver-wizard.png
+   :alt: DNL 设备驱动程序安装向导
+   :align: center
+
+确认驱动列表中出现绿色对勾，状态为“可以使用了”，单击“完成”。
+
+.. image:: images/v3-tool/v3-driver-ready.png
+   :alt: 设备驱动程序安装完成
+   :align: center
+
+返回烧录工具安装向导。工具运行需要 Visual C++ 运行库。若电脑尚未安装所需运行库，勾选 ``Install VC run-time library``，单击“结束”并按提示完成安装。已安装对应运行库的电脑可跳过此选项。
+
+.. image:: images/v3-tool/v3-finish.png
+   :alt: 烧录工具安装完成和 VC 运行库安装选项
+   :align: center
+
+.. _a311y3-v3-detect:
+
+启用工具
+--------
+
+确认设备类型
+~~~~~~~~~~~~
+
+按 :doc:`L61269-MFG.刷机手册` 中的接线和下载模式操作连接开发板，打开 Windows 设备管理器，展开对应的 USB 设备类别。
+
+**V3 设备** 在 ``Universal Serial Bus devices`` 下显示为 ``android_winusb``。确认设备名旁没有黄色感叹号后，启动 V3 工具。
+
+.. image:: images/v3-tool/v3-winusb.png
+   :alt: V3 设备在设备管理器中显示为 android_winusb
+   :align: center
+
+启动烧录工具
+~~~~~~~~~~~~
+
+从开始菜单选择 ``Aml_Burn_Tool``，或双击安装时创建的桌面快捷方式。
+
+.. image:: images/v3-tool/v3-launcher.png
+   :alt: 开始菜单中的 Aml_Burn_Tool 快捷方式
+   :align: center
+
+工具打开后，确认设备列表中显示已连接的开发板。此时可以导入 USB 升级包。MYZR-A311Y3-PI 使用 ``aml_upgrade_package.img``，后续步骤见 :doc:`L61269-MFG.刷机手册` 中的“Windows 完整镜像烧录”。
+
+.. image:: images/v3-tool/v3-main-window.png
+   :alt: V3 烧录工具主窗口和设备连接状态
+   :align: center
+
+处理 aml_usb_flow.dll 加载失败
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+若启动时出现 ``Load aml_usb_flow.dll failed!``，先在实际安装目录中查找 ``aml_usb_flow.dll``。文件缺失时检查安装是否完成以及安全软件的隔离记录。文件存在但仍报错时，安装 VC2015 运行库。
+
+.. image:: images/v3-tool/v3-aml_usb_flow.png
+   :alt: 启动时提示无法加载 aml_usb_flow.dll
+   :align: center
+
+安装运行库，完成后重新启动烧录工具。
+
+.. image:: images/v3-tool/v3-vc-runtime.png
+   :alt: VC2015 的运行库安装程序
+   :align: center
+
+.. _a311y3-v3-driver:
+
+手动安装驱动
+------------
+
+开发板进入下载模式后，若设备管理器在“其他设备”下显示带黄色感叹号的 ``DNL``，说明驱动安装异常。可选用以下任一方法安装驱动。
+
+.. image:: images/v3-tool/v3-dnl-warning.jpg
+   :alt: 设备管理器中带黄色感叹号的 DNL 设备
+   :align: center
+
+方法一：使用驱动安装程序
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+打开工具安装目录下的 ``Driver`` 文件夹，双击 ``dpscat.exe`` 完成驱动签名。
+
+.. image:: images/v3-tool/v3-dpscat.png
+   :alt: Driver 文件夹中的 dpscat.exe
+   :align: center
+
+根据 Windows 系统位数运行对应的安装程序，按向导完成安装。
+
+- 64 位 Windows 运行 ``dpinst64.exe``。
+- 32 位 Windows 运行 ``dpinst32.exe``。
+
+.. image:: images/v3-tool/v3-dpinst.png
+   :alt: 64 位 Windows 的驱动安装程序 dpinst64.exe
+   :align: center
+
+方法二：使用设备管理器
+~~~~~~~~~~~~~~~~~~~~~~
+
+在设备管理器中右击带黄色感叹号的设备，选择“更新驱动程序”，再选择“浏览我的计算机以查找驱动程序软件”。
+
+.. image:: images/v3-tool/v3-browse-driver.png
+   :alt: 选择在本机浏览驱动程序软件
+   :align: center
+
+单击“浏览”，选择实际安装目录下的 ``Driver`` 文件夹。使用默认安装位置时，路径为 ``C:\Amlogic\Aml_Burn_Tool\V3\Driver``。勾选“包括子文件夹”，单击“下一步”。
+
+.. image:: images/v3-tool/v3-driver-folder.png
+   :alt: 指定 V3 驱动目录并包括子文件夹
+   :align: center
+
+若出现设备驱动程序安装向导，单击“下一步”。
+
+.. image:: images/v3-tool/v3-driver-next.png
+   :alt: 在设备驱动程序安装向导中继续安装
+   :align: center
+
+等待向导显示驱动安装或更新成功，单击“完成”。
+
+.. image:: images/v3-tool/v3-driver-updated.png
+   :alt: 驱动程序更新完成
+   :align: center
+
+确认安装结果
+~~~~~~~~~~~~
+
+重新查看设备管理器。确认黄色感叹号消失，``Universal Serial Bus devices`` 下出现 ``android_winusb``。回到烧录工具确认设备连接状态，再继续烧录。
+
+.. image:: images/v3-tool/v3-device-ready.jpg
+   :alt: 驱动安装成功后正常显示的 android_winusb 设备
+   :align: center

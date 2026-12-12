@@ -1,0 +1,58 @@
+刷机手册
+========
+
+准备同一构建生成的镜像、原厂烧录工具和 USB 数据线。完整烧录可能清除 eMMC 数据，操作前备份用户数据。核对镜像交付标注的产品、硬件版本和内存配置，并比对发布方提供的 SHA-256。
+
+Windows 完整镜像烧录
+--------------------
+
+Amlogic Release Notes 为完整镜像提供 Windows USB Burning Tool V3，列出的工具版本为 ``V3.1.8``。Linux 主机可使用随 BSP 或下载工具包提供的 ``adnl_burn_pkg``，按该版本的说明使用完整镜像。
+
+首次使用时，请按 :doc:`V3.烧录工具安装指南` 安装工具和 DNL 驱动。连接处于下载模式的开发板后，在 Windows 设备管理器中确认设备显示为 ``android_winusb``。
+
+.. toctree::
+   :hidden:
+   :maxdepth: 1
+
+   V3.烧录工具安装指南
+
+1. 打开 Amlogic USB Burning Tool，导入 ``aml_upgrade_package.img``。按交付说明选择擦除选项，尤其是保留设备标定或用户分区的要求。
+2. 将下载线接到板上 J1 中对应 SoC USB D 的下载口。J1 是双层插座，请按交付资料确认 USB D 所在层。调试日志通过 CON2 采集。
+3. 板上有可用 U-Boot 时，打断自动启动并在 ``a9_by401#`` 下执行 ``adnl``。需要 Boot ROM 下载时，RevA 由 K2 控制 USB 启动绑带，按交付硬件说明进入下载模式。
+4. 在烧录工具确认已识别目标后启动烧录。等待工具显示烧录成功，结束烧录状态，断开下载线后正常上电。按 :doc:`L61269-BM.启动手册` 检查启动和挂载。
+
+本手册的板端更新实测使用下述 ADNL 分区写入流程。完整包烧录步骤依据 Amlogic Release Notes 和 RevA 下载口设计。
+
+Windows ADNL 分区更新
+---------------------
+
+适用于板上已有可用 U-Boot，且分区布局和新镜像兼容的情况。本例用 Windows ``adnl.exe`` 2.8.2。先确认图形烧录工具未处于烧录状态。将要使用的镜像复制到本地目录，等待复制完成。Windows 可用 ``Get-FileHash -Algorithm SHA256`` 比对文件校验值。
+
+1. 打开调试串口。重启并在 U-Boot 倒计时内按键。看到 ``a9_by401#`` 后，在板端输入以下命令。
+
+   .. code-block:: text
+
+      adnl
+
+2. 在 Windows PowerShell 切换到 ADNL 工具目录，检查下载设备。以下路径以固件存放在 ``C:\firmware\A311Y3`` 为例。
+
+   .. code-block:: powershell
+
+      .\adnl.exe devices
+
+3. 列表出现目标设备后，按需执行下列分区更新命令。只验证 DTS 改动时，执行第一行即可。内核和根文件系统更新时，按同一构建的产物和变更范围选择镜像。
+
+   .. code-block:: powershell
+
+      .\adnl.exe partition -p _aml_dtb -f 'C:\firmware\A311Y3\dtb.img'
+      .\adnl.exe partition -p boot -f 'C:\firmware\A311Y3\boot.img'
+      .\adnl.exe partition -p system -f 'C:\firmware\A311Y3\rootfs.ext4.img2simg'
+
+4. 每次写入都须等待工具出现 ``mwrite finish`` 和 ``OKAY`` 后再继续。若设备未列出，核对板端是否进入 ADNL、下载线是否接到 USB D、Windows 驱动及烧录工具占用情况。若设备管理器中 DNL 设备带黄色感叹号，请按 :ref:`a311y3-v3-driver` 中的步骤更新驱动。若写入命令报错，先核对文件路径和镜像校验值。
+5. 选定分区全部写入成功后，在 Windows 重启设备。随后在串口确认新系统启动以及相应功能。
+
+   .. code-block:: powershell
+
+      .\adnl.exe reboot
+
+``aml_upgrade_package.img`` 是整包烧录输入。上述 ``dtb.img``、``boot.img`` 和 ``rootfs.ext4.img2simg`` 是分别写入对应分区的产物。

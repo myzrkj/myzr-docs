@@ -1,0 +1,412 @@
+编译手册
+========
+
+本手册介绍如何在 x86-64 Ubuntu 20.04 主机上编译 MYZR-A311Y3-PI 的 Linux 6.12.69 镜像。源码基于 Yocto 4.0（Kirkstone），编译目标为 ``amlogic-bsp``。首次编译请按顺序操作。已有完整工作区和编译配置时，可从 :ref:`a311y3-mm-resume` 开始。
+
+.. contents:: 本页目录
+   :local:
+   :depth: 1
+
+准备文件
+--------
+
+使用普通用户账户在 Bash 中执行命令。编译需要约 170 GB 存储空间，下载的资料和源码分卷还需占用额外空间。
+
+**1. 下载软件资料**
+
+从产品资料网盘下载 ``3.软件资料\linux-6.12.69``。
+
+.. hint::
+   
+   其中 ``3.1-源码`` 包含原厂 SDK 分卷和更新包，``3.2-工具`` 包含交叉编译工具链。
+
+**2. 创建工作目录**
+
+创建 ``yocto`` 目录存放源码和编译产物，创建 ``gcc`` 目录安装交叉编译工具链。
+
+.. code-block:: bash
+
+   mkdir -p ~/my-work/a311y3-linux-6.12.69/yocto
+   mkdir -p ~/my-work/gcc
+
+**3. 复制文件到开发主机**
+
+将下载的 ``3.1-源码`` 和 ``3.2-工具`` 两个目录完整复制到 ``~/my-work/a311y3-linux-6.12.69/`` 下，与 ``yocto`` 目录同级。执行以下命令检查目录和剩余空间。
+
+.. code-block:: bash
+
+   cd ~/my-work/a311y3-linux-6.12.69
+   ls -d 3.1-源码 3.2-工具 yocto
+   df -h .
+
+.. hint::
+
+   | 执行 ls 命令应当没有报错。
+   | 执行 df 命令后可以看到可用空间，应当确保可用空间不少于 170G。
+
+安装交叉编译工具链
+------------------
+
+SDK 编译需要用到 RISC-V 工具链和 Arm GCC 工具链。RISC-V 工具链用于编译 BL30 固件，Arm GNU 工具链用于编译 BL33。两套工具链均安装在当前用户的 ``~/my-work/gcc`` 目录下。
+
+**1. 解压工具链**
+
+进入 ``3.2-工具``，分别解压 RISC-V 和 Arm GNU 工具链。
+
+.. code-block:: bash
+
+   cd ~/my-work/a311y3-linux-6.12.69/3.2-工具
+   tar -xf gnu-mcu-eclipse-riscv-none-gcc-8.2.0-2.2-20190521-0004-centos64.tgz \
+       -C ~/my-work/gcc --strip-components=1
+   tar -xf arm-gnu-toolchain-13.3.rel1-x86_64-aarch64-none-elf.tar.xz \
+       -C ~/my-work/gcc
+
+.. hint::
+
+   ``--strip-components=1`` 去掉 RISC-V 压缩包最外层的 ``gnu-mcu-eclipse`` 目录，保留 ``riscv-none-gcc`` 及其版本子目录。
+
+**2. 检查编译器版本**
+
+使用编译 Yocto 的账户，分别查看两个编译器的版本。
+
+.. code-block:: bash
+
+   ~/my-work/gcc/riscv-none-gcc/8.2.0-2.2-20190521-0004/bin/riscv-none-embed-gcc --version
+   ~/my-work/gcc/arm-gnu-toolchain-13.3.rel1-x86_64-aarch64-none-elf/bin/aarch64-none-elf-gcc --version
+
+.. hint::
+
+   | 两条命令的输出应当如下：
+   | riscv-none-embed-gcc (GNU MCU Eclipse RISC-V Embedded GCC, 64-bit) 8.2.0
+   | aarch64-none-elf-gcc (Arm GNU Toolchain 13.3.Rel1 (Build arm-13.24))
+
+还原原厂 SDK
+------------
+
+首次编译时，先检查主机工具，再校验并解压源码分卷，最后使用 Repo 从本地仓库检出 A311Y3 源码。
+
+**1. 检查主机工具**
+
+检查各工具的可执行文件路径和 Git 提交者信息。补丁脚本会调用 ``git am``，请先配置 Git 用户名和邮箱。
+
+.. code-block:: bash
+
+   cd ~/my-work/a311y3-linux-6.12.69
+   command -v git repo python3 tar xz pv sha256sum
+   git var GIT_COMMITTER_IDENT
+
+.. hint::
+
+   | 如果 Repo 安装在 ``~/.local/bin`` 下，先将该目录加入 ``PATH``。
+   | ``pv`` 用于显示解包进度，未安装时可省去下文管道中的 ``pv |``。
+
+**2. 校验源码分卷**
+
+在分卷目录中使用配套的 SHA-256 清单校验所有分卷。202610 版包含 ``part00`` 至 ``part14``，确认每项均通过后再解压。
+
+.. code-block:: bash
+
+   cd ~/my-work/a311y3-linux-6.12.69/3.1-源码/yocto-repo
+   sha256sum -c yocto-kirkstone-bsp-202610.A311Y3.sha256
+
+**3. 解压源码分卷**
+
+按编号顺序合并分卷，将源码解压到之前创建的空目录 ``~/my-work/a311y3-linux-6.12.69/yocto``，再检查 A311Y3 清单文件是否存在。
+
+.. code-block:: bash
+
+   cd ~/my-work/a311y3-linux-6.12.69/3.1-源码/yocto-repo
+   set -o pipefail
+   cat yocto-kirkstone-bsp-202610.A311Y3.tar.part[0-9][0-9] | pv | tar -xf - -C ../../yocto
+   ls -l ../../yocto/.repo/manifests/yocto-kirkstone-bsp-202610.A311Y3.xml
+
+.. hint::
+
+   启用 ``pipefail`` 后，分卷读取或解压任一环节出错，整条管道都会返回失败状态。
+
+**4. 从本地仓库检出源码**
+
+在 BSP 根目录选择 A311Y3 清单并同步工作树。同步成功后，最后一条命令应列出全部五个目录。
+
+.. code-block:: bash
+
+   cd ~/my-work/a311y3-linux-6.12.69/yocto
+   repo init -m yocto-kirkstone-bsp-202610.A311Y3.xml
+   repo sync -l --no-manifest-update -d -j 8
+   ls -d poky aml-comp meta-meson meta-aml-cfg aml-patches
+
+.. hint::
+
+   ``-l`` 使用分卷中的本地 Git 对象，``--no-manifest-update`` 保持当前清单，``-d`` 将项目检出到清单指定的版本，``-j 8`` 使用八个并行任务。
+
+应用补丁与 SDK 更新
+-------------------
+
+在新检出的工作区中，依次应用原厂补丁、项目补丁和 SDK 更新。每完成一步，先检查执行结果，再进行下一步。
+
+**1. 应用原厂补丁**
+
+运行原厂补丁脚本，确认脚本执行成功并生成标记文件 ``.aml-yocto-patch-done``。
+
+.. code-block:: bash
+
+   cd ~/my-work/a311y3-linux-6.12.69/yocto
+   .repo/manifests/scripts/aml-yocto-patch-workspace.sh -w ./ -p ./aml-patches -a
+   ls -l .aml-yocto-patch-done
+
+.. hint::
+
+   若出现 ``can't be applied`` 或 ``not exist``，请检查清单版本、补丁目标目录和出错子仓库的日志，解决问题后再继续。
+
+**2. 检查 SDK 更新包**
+
+在 ``3.1-源码`` 中找到与本次 SDK 配套的 ``yocto-update*.tar.gz``。下列命令列出更新包及包内前 20 项，供核对顶层目录。
+
+.. code-block:: bash
+
+   cd ~/my-work/a311y3-linux-6.12.69
+   ls -lh 3.1-源码/yocto-update*.tar.gz
+   tar -tzf 3.1-源码/yocto-update*.tar.gz | sed -n '1,20p'
+
+.. hint::
+
+   以下命令假定只有一个匹配的更新包。若有多个版本，请将查看和解压命令中的 ``yocto-update*.tar.gz`` 替换为选定的文件名。
+
+**3. 解压 SDK 更新包**
+
+将更新包解压到与 ``yocto`` 同级的 ``yocto-update`` 目录，确认其中包含 ``project-patch`` 和隐藏目录 ``.git``。
+
+.. code-block:: bash
+
+   cd ~/my-work/a311y3-linux-6.12.69/
+   tar -xzf 3.1-源码/yocto-update*.tar.gz
+   ls -d yocto-update/project-patch yocto-update/.git
+
+**4. 应用项目补丁**
+
+将 ``project-patch`` 复制到 BSP 根目录，检查项目补丁文件。
+
+.. code-block:: bash
+
+   cd ~/my-work/a311y3-linux-6.12.69
+   cp -a yocto-update/project-patch yocto/
+   find yocto/project-patch -type f -name '*.patch' -print
+
+.. hint::
+
+   | 确认上一步列出了补丁文件。
+
+原厂补丁和项目补丁共用一个标记文件，应用项目补丁前删除一次原厂补丁标记，完成后保留新生成的标记。
+
+.. code-block:: bash
+
+   cd ~/my-work/a311y3-linux-6.12.69/yocto
+   rm .aml-yocto-patch-done
+   .repo/manifests/scripts/aml-yocto-patch-workspace.sh -w ./ -p ./project-patch/ -a
+
+.. hint::
+
+   遇到补丁冲突时，先核查出错的子仓库，避免在已打补丁的工作区重复执行整个流程。
+
+**5. 合入 SDK 更新**
+
+在首次还原的工作区中复制 SDK 更新包的 Git 仓库信息，再从该仓库的 ``HEAD`` 检出板级适配文件。
+
+.. hint::
+
+   以下步骤仅用于首次还原。若 ``yocto`` 根目录已有 ``.git`` 或本地修改，请先备份并核对差异。``git reset --hard HEAD`` 会覆盖受版本控制文件的本地改动。
+
+.. code-block:: bash
+
+   cd ~/my-work/a311y3-linux-6.12.69/yocto
+   cp -a ../yocto-update/.git yocto/
+   git reset --hard HEAD
+   git log -1 --oneline
+
+
+.. hint::
+
+   核对最后一条命令显示的提交号和说明，确认对应本次 SDK 更新版本。
+
+首次编译完整镜像
+----------------
+
+首次编译时，使用 Amlogic 环境脚本选择机型并生成编译配置，然后在 ``build`` 目录中编译整机镜像。
+
+**1. 初始化编译环境**
+
+从 BSP 根目录加载环境。脚本会生成 ``build/conf/local.conf`` 和 ``build/conf/bblayers.conf``，并切换到 ``build`` 目录。
+
+.. code-block:: bash
+
+   cd ~/my-work/a311y3-linux-6.12.69/yocto
+   source meta-meson/aml-setenv.sh mesona9-by401-6.12-a64
+   pwd
+   grep '^MACHINE' conf/local.conf
+
+.. hint::
+
+   | 根据 ``pwd`` 结果确认当前路径以 ``yocto/build`` 结尾。
+   | ``grep`` 结果的 ``MACHINE`` 值应当为 ``mesona9-by401-6.12-a64``。
+
+**2. 编译整机镜像**
+
+在同一终端执行完整编译。首次编译耗时取决于主机配置、下载速度和缓存情况。
+
+.. code-block:: bash
+
+   bitbake amlogic-bsp
+
+检查输出末尾的 ``Tasks Summary``，确认所有任务成功。编译完成后，按 :ref:`a311y3-mm-images` 核对产物。
+
+.. hint::
+
+   编译失败时，从首条 ``ERROR`` 定位出错的配方和任务，再查看 ``Logfile of failure stored in`` 指向的日志。解决问题后，在同一编译目录重新执行上述命令。
+
+.. _a311y3-mm-resume:
+
+继续已有编译
+------------
+
+重新打开终端后，如果 ``build/conf/local.conf`` 和 ``build/conf/bblayers.conf`` 已配置好，可直接加载原编译环境。
+
+**1. 加载已有配置**
+
+从 BSP 根目录设置 ``MESON_ROOT_PATH``，允许 BitBake 读取该变量，然后进入原有的 ``build`` 目录并检查机型。
+
+.. code-block:: bash
+
+   cd ~/my-work/a311y3-linux-6.12.69/yocto
+   export MESON_ROOT_PATH="$PWD"
+   export BB_ENV_PASSTHROUGH_ADDITIONS="${BB_ENV_PASSTHROUGH_ADDITIONS:+$BB_ENV_PASSTHROUGH_ADDITIONS }MESON_ROOT_PATH"
+   source poky/oe-init-build-env build
+   grep '^MACHINE' conf/local.conf
+
+.. hint::
+
+   重新执行 ``aml-setenv.sh`` 会将现有配置改名为 ``.old`` 并生成新配置。若出现 ``BBLAYERS`` 路径错误，请检查 ``MESON_ROOT_PATH`` 和 ``bblayers.conf`` 中的绝对路径是否与当前工作区一致。
+
+**2. 执行增量编译**
+
+确认机型为 ``mesona9-by401-6.12-a64`` 后，执行以下命令更新完整镜像。若只需编译某个组件，直接转到 :ref:`a311y3-mm-components`。
+
+.. code-block:: bash
+
+   bitbake amlogic-bsp
+
+.. _a311y3-mm-images:
+
+目标文件
+--------
+
+完整镜像和分区镜像位于 ``~/my-work/a311y3-linux-6.12.69/yocto/build/tmp/deploy/images/mesona9-by401-6.12-a64/``。
+
+**1. 检查镜像文件**
+
+在 ``build`` 目录中检查文件大小、修改时间，并计算完整烧录包的 SHA-256 校验值。
+
+.. code-block:: bash
+
+   images=tmp/deploy/images/mesona9-by401-6.12-a64
+   ls -lh "$images"/{aml_upgrade_package.img,boot.img,dtb.img,rootfs.ext4.img2simg}
+   sha256sum "$images/aml_upgrade_package.img"
+
+**2. 选择烧录文件**
+
+完整烧录使用 ``aml_upgrade_package.img``。单独更新分区时，请按下表选择同一次编译生成的镜像。
+
+.. list-table:: 
+   :header-rows: 1
+
+   * - 文件
+     - 用途
+   * - ``aml_upgrade_package.img``
+     - 完整 USB 烧录包
+   * - ``dtb.img``
+     - 设备树分区镜像，写入 ``_aml_dtb``
+   * - ``boot.img``
+     - 启动分区镜像，写入 ``boot``
+   * - ``rootfs.ext4.img2simg``
+     - 稀疏根文件系统镜像，写入 ``system``
+   * - ``amlogic-bsp-mesona9-by401-6.12-a64.manifest``
+     - 根文件系统的软件包清单
+   * - ``u-boot.bin.signed``
+     - 签名后的 U-Boot 镜像
+   * - ``Image.gz``
+     - 压缩内核，供生成 ``boot.img`` 使用
+   * - ``a9_a311y3_by401_4g_linux_v1.dtb``
+     - 4 GB V1 单板设备树，供核对板级配置
+
+.. hint::
+
+   发布时记录源码版本、机型、编译标识和校验值。刷写完整包或更新单个分区的操作见 :doc:`L61269-MFG.刷机手册`。
+
+.. _a311y3-mm-components:
+
+单独编译方法
+------------
+
+完成首次编译后，在已加载编译环境的 ``build`` 目录中按需执行下列命令。``-c`` 指定任务，``-f`` 强制重跑指定任务，适用于修改外部源码后需要重新编译的情况。
+
+**1. 编译 U-Boot 与 BL33**
+
+U-Boot 源码位于 BSP 根目录下的 ``aml-comp/uboot``。本机型使用 ``bl33/v2025`` 和 ``a9_by401`` 配置。重新编译并部署后，检查镜像目录中的 ``u-boot.bin.signed``。
+
+.. code-block:: bash
+
+   bitbake -f -c compile u-boot
+   bitbake -c deploy u-boot
+
+**2. 编译内核与设备树**
+
+4 GB V1 板级源文件为 ``aml-comp/kernel/aml-6.12/common_drivers/arch/arm64/boot/dts/amlogic/a9_a311y3_by401_4g_linux_v1.dts``。修改内核或 DTS 后，重新编译并检查部署结果。
+
+.. code-block:: bash
+
+   bitbake -f -c compile linux-meson
+   bitbake -c deploy linux-meson
+   images=tmp/deploy/images/mesona9-by401-6.12-a64
+   ls -lhL "$images"/{Image.gz,a9_a311y3_by401_4g_linux_v1.dtb,dtb.img}
+
+.. hint::
+
+   ``linux-meson`` 的 ``do_copy_dtb`` 任务合并多个板型的设备树，``do_deploy`` 生成 ``dtb.img``。更新 ``_aml_dtb`` 分区时选用组合后的 ``dtb.img``。修改内核后还需重新生成启动镜像。
+
+**3. 生成启动镜像**
+
+``core-image-minimal`` 的 ``do_bundle_initramfs_dtb`` 任务将内核、初始根文件系统和设备树打包成 ``boot.img``。
+
+.. code-block:: bash
+
+   bitbake -c bundle_initramfs_dtb core-image-minimal
+
+**4. 生成根文件系统与整包**
+
+修改软件包、配方或系统服务后，先生成根文件系统目录。需要 ``system`` 分区稀疏镜像或完整烧录包时，再执行第二条命令。内核模块变化时同步更新相应的模块包和镜像。
+
+.. code-block:: bash
+
+   bitbake -c rootfs amlogic-bsp
+   bitbake -c aml_pack amlogic-bsp
+
+.. hint::
+
+   ``do_aml_pack`` 依赖镜像生成任务，会生成 ``rootfs.ext4.img2simg`` 和 ``aml_upgrade_package.img``。交付整机镜像时也可直接执行完整编译命令，并按 :ref:`a311y3-mm-images` 核对产物。
+
+导出 SDK
+--------
+
+需要在开发主机上交叉编译应用程序时，可单独导出与当前镜像配套的 Yocto SDK。
+
+**生成 SDK 安装脚本**
+
+在已加载编译环境的 ``build`` 目录中执行以下命令。生成的交叉工具链安装脚本位于 BSP 根目录下的 ``build/tmp/deploy/sdk/``。
+
+.. code-block:: bash
+
+   bitbake amlogic-bsp -c populate_sdk
+   ls -lh tmp/deploy/sdk/
+
+.. hint::
+
+   若遇到 ``nativesdk-qemu`` 依赖问题，请按对应版本的 Amlogic Release Notes 中的 SDK 说明处理。
