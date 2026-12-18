@@ -121,17 +121,17 @@ TTL Serial Module Connection
 The development board uses a Type-C debug port.
 
 Download Cable Connection
-~~~~~~~~~~~~~~~~~~~~~~~~
+~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Connect one end of the Type-C USB cable to development board U4, and the other end to the computer's rear USB port.
 
 Power Cable Connection
-~~~~~~~~~~~~~~~~~~~~~
+~~~~~~~~~~~~~~~~~~~~~~
 
 Connect one end of the power adapter (5V output) to the development board's "J15", and plug the other end into a mains (220V AC) outlet.
 
 Serial Cable Connection
-~~~~~~~~~~~~~~~~~~~~~~
+~~~~~~~~~~~~~~~~~~~~~~~
 
 1. Connect one end of the serial cable to the development board's "J9" (refer to the silk screen diagram) serial port, and the other end to the computer's serial port.
 
@@ -184,7 +184,7 @@ The boot message "U-Boot SPL 2017.09-gaaca6ffec1-211203 #zzz (Dec 03 2021 - 18:4
 【U-Boot Compilation Time】: Dec 03 2021 - 18:42:16.
 
 Linux Kernel Information
-~~~~~~~~~~~~~~~~~~~~~~~
+~~~~~~~~~~~~~~~~~~~~~~~~
 
 The boot message "Linux version 4.19.232 (zhengc@myzr-92aa) (gcc version 10.3.1 20210621 (GNU Toolchain for the A-profile Architecture 10.3-2021.07 (arm-10.29)), GNU ld (GNU Toolchain for the A-profile Architecture 10.3-2021.07 (arm-10.29)) 2.36.1.20210621) #4 SMP Tue Apr 15 17:28:04 CST 2025" contains the following information:
 
