@@ -192,6 +192,22 @@ A311Y3 音视频能力
 PI板实物图
 ~~~~~~~~~~
 
+.. raw:: html
+
+    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 20px; align-items: center;">
+
+.. image:: ../../../image/MYZR-晶晨系列/MYZR-A311Y3-PI/实物图正面.jpg
+   :alt: MYZR-A311Y3-PI RevA 正面
+   :width: 100%
+
+.. image:: ../../../image/MYZR-晶晨系列/MYZR-A311Y3-PI/实物图反面.jpg
+   :alt: MYZR-A311Y3-PI RevA 反面
+   :width: 100%
+
+.. raw:: html
+
+    </div>
+
 PI板尺寸图
 ~~~~~~~~~~
 
