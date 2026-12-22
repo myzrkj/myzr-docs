@@ -1,0 +1,979 @@
+用户手册
+========
+
+本手册介绍 MYZR-A311Y3-PI RevA 的 Linux 操作和接口验证，以 4 GB 内存、64 GB eMMC 的开发板和 Linux 6.12.69 / Yocto 4.0 镜像为例，介绍如何连接外设、操作 Linux、验证接口功能和定位常见问题。首次使用请从串口登录开始，已进入系统可直接选择下列章节。
+
+.. raw:: html
+
+   <style>
+   .wy-table-responsive table.um-table {
+       width: 100%;
+   }
+   .wy-table-responsive table.um-table td {
+       white-space: normal;
+   }
+   </style>
+
+.. contents:: 本页目录
+   :local:
+   :depth: 1
+
+使用前的准备
+------------
+
+**1. 选择对应的操作环境**
+
+* **开发板**：除标有“电脑”“U-Boot”或“蓝牙交互终端”的步骤外，命令均在开发板 Linux 终端中执行。示例使用开发镜像的管理员账户。
+* **电脑**：通过串口连接开发板。进行网络传输时，电脑与开发板应能相互访问。
+* **示例参数**：请替换示例中的 IP 地址、分区名、设备号和文件路径。需要沿用变量时，请在同一个终端按顺序执行，带 ``\`` 的多行命令可整段复制。若某步报错，先按该节提示排查。
+
+**2. 找到板端接口**
+
+.. figure:: images/qsg-reva-front.jpg
+   :alt: MYZR-A311Y3-PI RevA 正面，CON1 为电源，CON2 为调试串口，J4 为 Micro HDMI
+   :width: 100%
+   :align: center
+
+   MYZR-A311Y3-PI RevA 正面接口和按键
+
+.. list-table:: 按用途查找接口
+   :header-rows: 1
+   :class: um-table
+
+   * - 任务
+     - 接口或器件
+     - 操作章节
+   * - 查看启动日志
+     - CON1、CON2
+     - :ref:`a311y3-um-boot`
+   * - 远程登录、传文件
+     - U19、U24
+     - :ref:`a311y3-um-net`、:ref:`a311y3-um-wifi`
+   * - 使用存储设备
+     - U2、J1、J2、J3、背面 J6
+     - :ref:`a311y3-um-storage`
+   * - 显示桌面、录音和播放
+     - J4、U30、板载双麦克风
+     - :ref:`a311y3-um-display`、:ref:`a311y3-um-audio`
+   * - 采集图像
+     - U27、U28、USB 主机口
+     - :ref:`a311y3-um-camera`
+   * - 接入扩展电路
+     - J7 排针
+     - :ref:`a311y3-um-header`
+   * - 断电走时、定时唤醒
+     - J5、片内 RTC
+     - :ref:`a311y3-um-power`
+
+板卡背面、线缆选择和 COM 号示例见 :doc:`QSG.快速开始指南`。需要安装或更新系统时，按 :doc:`L61269-MFG.刷机手册` 操作。自行构建镜像可参考 :doc:`L61269-MM.编译手册`。
+
+.. _a311y3-um-boot:
+
+串口登录与系统启动
+------------------
+
+**1. 从板载存储启动**
+
+断电后取出背面 ``J6`` 的 TF 卡，拔下 ``J1`` 的烧录线。用 USB-C 数据线连接 ``CON2`` 和电脑，打开 CH340 对应的串口。串口参数为 **921600 波特率、8 数据位、无校验、1 停止位、无流控**。
+
+.. attention::
+
+   电源接口 CON1（Power In）和电脑调试线接口 CON2（Debug）的形态相同，都是 USB-C 接口。将电源误接到调试口可能损坏开发板。
+
+保持 ``K2`` 松开，将 USB-PD 电源的 USB-C 接头接到 ``CON1``。看到 ``Hit any key to stop autoboot`` 时等待倒计时结束。若已进入 U-Boot 的 ``a9_by401#`` 提示符，输入 ``boot`` 继续启动。
+
+
+开发镜像自动登录后会出现类似下面的提示符。登录提示符可用于确认当前处于板端 Linux 终端。
+
+.. code-block:: text
+
+   root@mesona9-by401-6:~#
+
+**2. 核对镜像与设备树**
+
+.. code-block:: bash
+
+   # ====> Input:
+   (
+      uname -r
+      grep '^PRETTY_NAME=' /etc/os-release
+      strings /proc/device-tree/compatible
+      findmnt -no SOURCE,FSTYPE /
+      systemctl is-system-running
+   )
+
+``uname`` 显示内核版本。``grep`` 读取发行版名称。``strings`` 显示设备树中的兼容字符串。``findmnt`` 查看根文件系统来源和格式。``systemctl`` 查询整体运行状态。
+
+.. code-block:: text
+
+   6.12.69-amlogic
+   PRETTY_NAME="Poky (Yocto Project Reference Distro) 4.0.35 (kirkstone)"
+   a9_a311y3_by401-4g-v1
+   /dev/system ext4
+   running
+
+本产品的 4 GB 镜像沿用 ``by401`` 标识。根设备也可能显示为对应的板载存储的分区。若状态为 ``starting``，等初始化完成后再查。若为 ``degraded`` 或进入 Emergency Shell，请转到 :ref:`a311y3-um-diag`。
+
+**3. 查看 CPU、内存与温度**
+
+.. code-block:: bash
+
+   # ====> Input:
+   (
+      cat /sys/devices/system/cpu/online
+      free -mh
+      grep . /sys/devices/system/cpu/cpufreq/policy*/scaling_governor
+      grep . /sys/devices/system/cpu/cpufreq/policy*/scaling_cur_freq
+      cat /sys/class/thermal/thermal_zone0/type /sys/class/thermal/thermal_zone0/temp
+   )
+
+第一条命令列出在线 CPU，``free`` 显示内存。两条 ``grep`` 分别读取各组 CPU 的调频策略和当前频率（kHz）。最后一条命令依次读取温区名称和温度（千分之一摄氏度）。
+
+.. code-block:: text
+
+   0-7
+                  total        used        free      shared  buff/cache   available
+   Mem:           3.8Gi       350Mi       3.2Gi        30Mi       222Mi       3.3Gi
+   Swap:          966Mi          0B       966Mi
+   /sys/devices/system/cpu/cpufreq/policy0/scaling_governor:schedutil
+   /sys/devices/system/cpu/cpufreq/policy6/scaling_governor:performance
+   /sys/devices/system/cpu/cpufreq/policy0/scaling_cur_freq:2004000
+   /sys/devices/system/cpu/cpufreq/policy6/scaling_cur_freq:2400000
+   soc_thermal
+   38500
+
+样板显示 ``0-7``，表示 8 个核心在线。系统可见内存约 3.8 GiB，部分物理内存由硬件和固件预留。``policy0`` 和 ``policy6`` 可独立调频。温区名为 ``soc_thermal``，读数 ``38500`` 表示 38.5 °C。
+
+.. _a311y3-um-net:
+
+千兆以太网、SSH 与文件传输
+--------------------------
+
+**1. 获取有线地址**
+
+将 ``U19`` 的 RJ45 网口接入带 DHCP 的网络。以下示例假设开发板为 ``192.168.137.100``，电脑为 ``192.168.137.99``。先查询实际地址，再替换后续命令中的示例值。
+
+.. code-block:: bash
+
+   # ====> Input:
+   ethtool eth0
+   ip -br -4 address show dev eth0
+   ip -4 route show dev eth0
+   ping -I eth0 -c 3 192.168.137.99
+
+``ethtool`` 显示链路和协商结果。两条 ``ip`` 命令分别显示地址和路由。``ping`` 指定从有线口向允许 ICMP 的电脑发送 3 个探测包。
+
+.. code-block:: text
+
+   # ethtool eth0 输出包含：
+   Speed: 1000Mb/s
+   Duplex: Full
+   Link detected: yes
+   # ip -br -4 address show dev eth0 输出参考
+   eth0    UP    192.168.137.100/24
+   # ip -4 route show dev eth0 输出参考
+   default via 192.168.137.1 dev eth0
+   # ping -I eth0 -c 3 192.168.137.99 输出包含：
+   3 packets transmitted, 3 received, 0% packet loss
+
+千兆全双工需要网线和对端端口均支持千兆。若 ``Link detected: no``，先检查网线和交换机。已有链路但仅有 ``169.254.x.x`` 地址时，用 ``networkctl status eth0`` 检查 DHCP 租约及网络配置。
+
+**2. 通过 SSH 登录**
+
+在串口查询 SSH 服务。开发镜像通过 systemd 套接字监听连接，有请求时再启动 Dropbear。
+
+.. code-block:: bash
+
+   # ====> Input:
+   systemctl status dropbear.socket --no-pager
+
+``systemctl`` 应显示 ``active (listening)`` 和端口 22。
+
+.. code-block:: text
+
+     Active: active (listening)
+     Listen: [::]:22
+
+在装有 OpenSSH 客户端的 **电脑** 上执行以下命令。``ssh`` 连接开发板，按提示核对指纹并使用镜像允许的账户登录。出现板端命令行后执行 ``hostname`` 确认主机名，执行 ``exit`` 退出远程会话。
+
+.. code-block:: bash
+
+   # ====> Input:
+   ssh root@192.168.137.100
+
+**3. 在电脑和开发板之间复制文件**
+
+先在板端用 ``findmnt /data`` 确认数据分区已挂载。在 **电脑** 上准备一个名为 ``demo.txt`` 的小文件，确认下列目标文件名可用后执行。
+
+.. code-block:: bash
+
+   # ====> Input:
+   scp demo.txt root@192.168.137.100:/data/
+   scp root@192.168.137.100:/data/demo.txt demo-back.txt
+
+第一条命令上传文件，第二条将它取回并另存为 ``demo-back.txt``。两次传输完成后，打开取回的文件，核对内容与原文件一致。
+
+**4. 检查双向传输速率**
+
+在同一有线网络的 **电脑** 上运行 ``iperf3 -s`` 启动服务。在开发板上依次执行下列命令，第一条测试开发板发送，第二条用 ``-R`` 测试接收。测试结束在电脑上按 ``Ctrl+C`` 停止服务。
+
+.. code-block:: bash
+
+   # ====> Input:
+   iperf3 -c 192.168.137.99 --bind-dev eth0 -t 5
+   iperf3 -c 192.168.137.99 --bind-dev eth0 -t 5 -R
+
+分别读取两次汇总中 ``receiver`` 一行的速率。样板在千兆局域网中双向约为 940 Mbit/s。若连接超时，先确认电脑允许访问 TCP 5201，且连接目标为电脑的有线地址。
+
+.. code-block:: text
+
+   # iperf3 -c 192.168.137.99 --bind-dev eth0 -t 5 输出参考：
+   [ ID] Interval           Transfer     Bitrate         Retr
+   [  5]   0.00-5.00   sec   563 MBytes   945 Mbits/sec    0             sender
+   [  5]   0.00-5.05   sec   561 MBytes   932 Mbits/sec                  receiver
+   # iperf3 -c 192.168.137.99 --bind-dev eth0 -t 5 -R 输出参考：
+   [ ID] Interval           Transfer     Bitrate         Retr
+   [  5]   0.00-5.04   sec   564 MBytes   938 Mbits/sec    0             sender
+   [  5]   0.00-5.00   sec   561 MBytes   941 Mbits/sec                  receiver
+
+.. _a311y3-um-wifi:
+
+Wi-Fi 与蓝牙
+-------------
+
+**1. 扫描无线网络**
+
+``U24`` 为板载无线模组。接好配套天线，使用串口操作，以便切换网络时继续观察输出。
+
+.. code-block:: bash
+
+   # ====> Input:
+   systemctl is-active wifi wpa_supplicant
+   rfkill list
+   wpa_cli -i wlan0 ping
+   wpa_cli -i wlan0 scan
+   # scan 返回 OK 后，继续运行后面的命令
+   wpa_cli -i wlan0 scan_results
+
+
+``systemctl`` 检查无线初始化服务和连接管理服务。``rfkill`` 显示无线开关状态。``ping`` 子命令检查本地控制接口，正常返回 ``PONG``。``scan`` 发起扫描，返回 ``OK`` 后等待几秒，再运行 ``wpa_cli -i wlan0 scan_results`` 查看频率、信号和网络名称。
+
+若显示 ``Soft blocked: yes``，执行 ``rfkill unblock wifi`` 解除 Wi-Fi 软件阻止。扫描列表中的 ``2412`` 和 ``5180`` 分别是 2.4 GHz 和 5 GHz 频段的频率示例，单位为 MHz。
+
+**2. 配置 WiFi 网络连接**
+
+.. hint::
+
+   | WiFi 网络默认配置为 ``ssid="MY-HOSTAP", psk="My12345678", key_mgmt=WPA-PSK``。
+   | 如果把手机热点的名称配置为 ``MY-HOSTAP``，密码 ``My12345678``，且允许连接。就可以跳过这一步骤到 ``3. 连接 WPA2 的 WiFi 网络``
+
+开发镜像由 ``wpa_supplicant`` 负责关联，由 ``systemd-networkd`` 获取 IP。确认配置文件可写。先用 ``mktemp`` 创建独立备份文件，用 ``cp`` 复制原配置，再用 ``echo`` 记下备份路径。确认备份成功后用 ``vi`` 编辑配置。
+
+.. code-block:: bash
+
+   # ====> Input:
+   backup=$(mktemp /etc/wpa_supplicant.conf.XXXXXX)
+   cp /etc/wpa_supplicant.conf "$backup"
+   echo "$backup"
+   vi /etc/wpa_supplicant.conf
+
+保留文件开头的控制接口设置。若已有目标网络，编辑对应的 ``network`` 段并去掉该段的 ``disabled=1``。新增网络时，在文件末尾追加以下内容，替换网络名称和密码。用 ``vi`` 时按 ``i`` 编辑，完成后按 ``Esc``，输入 ``:wq`` 并回车保存。
+
+.. code-block:: text
+
+   network={
+       ssid="MY-HOSTAP"
+       psk="My12345678"
+       key_mgmt=WPA-PSK
+   }
+
+**3. 连接 WPA2 的 WiFi 网络**
+
+.. code-block:: bash
+
+   # ====> Input:
+   chmod 600 /etc/wpa_supplicant.conf
+   wpa_cli -i wlan0 reconfigure
+
+``chmod`` 限制配置文件仅属主可读写。``reconfigure`` 让无线服务重新加载配置。等待关联和 DHCP 完成后检查连接。
+
+.. code-block:: bash
+
+   # ====> Input:
+   wpa_cli -i wlan0 status
+   ip -br -4 address show dev wlan0
+   ip -4 route show default dev wlan0
+   ping -I wlan0 -c 3 www.baidu.com
+
+``status`` 应显示目标 ``ssid`` 和 ``wpa_state=COMPLETED``。两条 ``ip`` 命令分别查询无线地址和网关。将最后一条命令是用 ping 进行测试，``ping`` 应从 ``wlan0`` 收到回复。网线同时连接时，指定接口可避免流量改走有线网络。
+
+.. code-block:: text
+
+   # wpa_cli -i wlan0 status 输出包含：
+   ssid=MY-HOSTAP
+   wpa_state=COMPLETED
+   # ping -I wlan0 -c 3 www.baidu.com 输出包含：
+   3 packets transmitted, 3 received, 0% packet loss
+
+若已关联但没有地址，用 ``networkctl status wlan0`` 查看租约。需要撤销时，在原终端执行 ``cp "$backup" /etc/wpa_supplicant.conf`` 恢复备份，再执行 ``wpa_cli -i wlan0 reconfigure`` 重新载入。重新登录后请将 ``$backup`` 换成记录的完整路径。
+
+**3. 发现并连接蓝牙设备**
+
+让蓝牙键盘进入配对模式。在板端执行以下命令，先检查服务，再查看控制器和实时扫描结果。
+
+.. code-block:: bash
+
+   # ====> Input:
+   systemctl is-active wifi bluez bluetooth
+   bluetoothctl show
+   bluetoothctl --timeout 12 scan on
+
+三项服务应依次显示 ``active``。``show`` 应显示 ``Powered: yes``。限时扫描期间，确认出现目标设备的名称和地址。若控制器关闭，执行 ``bluetoothctl power on`` 开启，再扫描一次。
+
+执行 ``bluetoothctl`` 进入 **蓝牙交互终端**。用实际设备地址替换示例，逐条输入。``agent`` 注册配对代理，``default-agent`` 将其设为当前默认代理。``scan on`` 保持发现目标，``pair`` 发起配对，按提示在键盘上完成确认。
+
+.. code-block:: bash
+
+   # ====> bluetoothctl 状态 Input:
+   agent on
+   default-agent
+   scan on
+   pair AA:BB:CC:DD:EE:FF
+
+配对完成后，``connect`` 建立连接，``info`` 查看状态。``scan off`` 停止扫描，``quit`` 返回 Linux 终端。
+
+.. code-block:: bash
+
+   # ====> bluetoothctl 状态 Input:
+   connect AA:BB:CC:DD:EE:FF
+   info AA:BB:CC:DD:EE:FF
+   scan off
+   quit
+
+确认 ``Paired: yes`` 和 ``Connected: yes``，然后在板端桌面的文本输入框中用蓝牙键盘输入字符。若目标仅出现在历史设备列表中，请重新开启其配对模式并扫描。
+
+.. _a311y3-um-storage:
+
+板载存储、USB、TF 卡与 PCIe 存储
+-----------------------------
+
+**1. 区分系统盘与外接存储**
+
+.. code-block:: bash
+
+   # ====> Input:
+   lsblk -o NAME,SIZE,TYPE,FSTYPE,MOUNTPOINT
+   findmnt /data
+   df -h /data
+
+``lsblk`` 将磁盘、分区和挂载点对应起来。``findmnt`` 核对数据分区的来源。``df`` 查看可用空间。样板的板载 存储为 ``mmcblk0``，容量约 ``58.2G``，应用文件可放在 ``/data``。下表中的设备名以实际枚举为准。
+
+.. list-table:: 存储设备示例
+   :header-rows: 1
+   :class: um-table
+
+   * - 介质
+     - 设备或分区
+     - 挂载点示例
+   * - U2 板载存储
+     - ``/dev/data`` 对应 ``mmcblk0p13``
+     - ``/data``
+   * - J1 / J2 U 盘
+     - ``/dev/sda1``
+     - ``/run/media/sda1``
+   * - J6 TF 卡
+     - ``/dev/mmcblk1p1``
+     - ``/run/media/mmcblk1p1``
+   * - J3 NVMe 固态硬盘
+     - ``/dev/nvme0n1p1``
+     - ``/run/media/nvme0n1p1``
+
+**2. 验证 USB 主机口**
+
+``J1`` 为白色双层 USB 2.0 插座，``J2`` 为蓝色双层 USB 3.0 插座。在插入 U 盘前后分别执行以下命令。``lsusb -t`` 显示设备树和协商速率，``lsblk`` 查找新增分区，``dmesg`` 配合 ``tail`` 查看最近的枚举信息。
+
+.. code-block:: bash
+
+   # ====> Input:
+   lsusb -t
+   lsblk -o NAME,SIZE,FSTYPE,MOUNTPOINT
+   dmesg | tail -30
+
+.. code-block:: text
+
+   |__ Port 1: Dev 2, If 0, Class=Mass Storage, Driver=usb-storage, 5000M
+
+读取 **Mass Storage 设备行** 末尾的速率。``5000M`` 表示已建立 SuperSpeed 链路，``480M`` 表示当前使用 USB 2.0 高速模式。``root_hub`` 行只描述主控制器。
+
+**3. 使用 TF 卡**
+
+.. figure:: images/qsg-reva-back.jpg
+   :alt: 开发板背面左侧为 J6 MicroSD 卡座
+   :width: 75%
+   :align: center
+
+   J6 位于开发板背面
+
+从 eMMC 启动 Linux 后，插入已有文件系统的 TF 卡。执行 ``lsblk -f`` 查看文件系统和挂载点。若 ``FSTYPE`` 位于 ``mmcblk1`` 这一行，使用整卡设备。若位于 ``mmcblk1p1``，使用该分区。已自动挂载时直接进入第 5 步。
+
+若存在文件系统但挂载点为空，先用 ``ls -ld /mnt`` 确认挂载目录存在。以下示例用 ``mktemp`` 创建空目录，再用 ``mount`` 挂载已确认的分区，最后用 ``findmnt`` 查看实际来源和访问权限。
+
+.. code-block:: bash
+
+   # ====> Input:
+   volume=$(mktemp -d /mnt/myzr.XXXXXX)
+   mount /dev/mmcblk1p1 "$volume"
+   findmnt -M "$volume"
+
+确认输出包含目标分区和 ``rw`` 后可写入。手动挂载时，卸载后可执行 ``rmdir "$volume"`` 移除本次创建的空挂载目录。若无文件系统、显示 ``ro`` 或挂载失败，先核对介质和内核日志。保留原有数据，避免对板载 ``mmcblk0`` 及其分区执行格式化或卸载操作。
+
+**4. 使用 PCIe 转接板和 NVMe SSD**
+
+断电后通过 ``J3`` 的 16 针排线连接配套 PCIe 转接板和 SSD，核对排线方向与供电。上电后等待驱动完成初始化。先用 ``lspci`` 找到 ``Non-Volatile memory controller`` 的地址，再替换示例中的 ``01:00.0``。
+
+.. code-block:: bash
+
+   # ====> Input:
+   lspci -nn
+   lspci -s 01:00.0 -vv | grep 'LnkSta:'
+   cat /sys/class/nvme/nvme0/state
+   lsblk -o NAME,SIZE,FSTYPE,MOUNTPOINT
+
+第二条命令显示实际协商速率和链路宽度。``cat`` 查询控制器状态。``lsblk`` 确认 SSD 容量和分区。样板的 Gen2 ×1 链路显示 ``Speed 5GT/s`` 和 ``Width x1``，控制器状态为 ``live``。已有文件系统的分区可以按第 3 步手动挂载。
+
+若出现 ``controller is down`` 或 ``I/O error``，停止读写并保存日志。断电检查转接板供电和排线，重新启动后确认控制器恢复为 ``live``，再访问文件。
+
+**5. 写入文件并校验读回内容**
+
+以下以自动挂载的 U 盘为例。测试 eMMC 时将第一行改成 ``volume=/data``。使用第 3 步手动挂载的目录时，保留已有的 ``volume`` 变量，跳过第一行。
+
+.. code-block:: bash
+
+   # ====> Input:
+   volume=/run/media/sda1
+   findmnt -M "$volume"
+   df -h "$volume"
+
+第一行指定测试位置。``findmnt -M`` 必须显示目标设备和准确的挂载点。``df`` 应显示至少 8 MiB 可用空间。下列命令在目标卷创建唯一的临时文件。逐条执行，若创建或写入失败，请停止本轮校验。
+
+.. code-block:: bash
+
+   # ====> Input:
+   sample=$(mktemp "$volume/myzr-test.XXXXXX")
+   dd if=/dev/urandom of="$sample" bs=1M count=4 conv=fsync
+   sha256sum "$sample"
+   dd if="$sample" bs=1M count=4 iflag=direct | sha256sum
+
+``mktemp`` 生成新文件名。第一条 ``dd`` 写入 4 MiB 随机数据并同步到介质。``sha256sum`` 计算文件摘要。第二条 ``dd`` 直接读回文件并把数据交给 ``sha256sum`` 再次计算摘要。
+
+两次 ``dd`` 均应完整传输 ``4194304`` 字节，两行摘要的前 64 个字符应一致。若文件系统不支持直接读取并提示 ``Invalid argument``，可在卸载并重新挂载外接卷后，对原文件再次计算摘要。重新挂载时请核对文件路径。
+
+**6. 安全移除外接介质**
+
+检查完毕，在原终端执行 ``rm -- "$sample"`` 删除本次创建的文件。确认应用已关闭该介质上的文件。仅在移除 U 盘或 TF 卡时执行下列操作，并核对 ``volume`` 指向目标外接卷。
+
+.. code-block:: bash
+
+   # ====> Input:
+   cd /
+   sync
+   umount "$volume"
+   lsblk -o NAME,MOUNTPOINT
+
+``cd`` 离开挂载目录。``sync`` 刷新写缓存。``umount`` 卸载目标卷。``lsblk`` 用于确认设备的所有分区均已卸载。若提示 ``target is busy``，关闭占用文件的程序和终端后重试。拆装 ``J3`` 上的硬盘或排线前须关机断电。
+
+.. _a311y3-um-display:
+
+HDMI、MIPI DSI 与 GPU 显示
+--------------------------
+
+**1. 检查 HDMI 桌面**
+
+将 Micro HDMI 线接到 ``J4``，显示器选择对应输入源，鼠标接到 USB 主机口。启动带 Weston 桌面的镜像后检查显示状态。
+
+.. code-block:: bash
+
+   # ====> Input:
+   cat /sys/class/drm/card*-HDMI-*/status
+   cat /sys/class/drm/card*-HDMI-*/modes
+   systemctl is-active weston
+   grep -E 'preferred, current|enabled with head' /var/log/weston.log
+
+前两条命令分别读取 HDMI 连接状态和显示器支持的模式。``systemctl`` 应返回 ``active``。``grep`` 显示 Weston 启用的输出和当前模式。样板连接 1080p 显示器时显示 ``connected``，桌面工作在 1920 × 1080、60 Hz，鼠标指针可移动。
+
+若 ``status`` 为 ``disconnected``，检查线缆、输入源和显示器电源。若为 ``connected`` 但无桌面，执行 ``journalctl -b -u weston --no-pager`` 查看本次启动的桌面日志。
+
+.. _a311y3-um-wayland:
+
+**2. 从串口或 SSH 启动图形程序**
+
+在运行图形程序的终端依次执行以下命令。后面的摄像头预览和视频播放也使用相同设置，新开终端后需重新设置。
+
+.. code-block:: bash
+
+   # ====> Input:
+   export XDG_RUNTIME_DIR=/run
+   export WAYLAND_DISPLAY=wayland-0
+   ls -l "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
+   weston-simple-egl
+
+两条 ``export`` 分别指定运行目录和 Wayland 显示名称。``ls`` 确认该套接字存在。``weston-simple-egl`` 绘制旋转三角形。图形持续转动、终端周期性输出帧率即表明渲染和显示链路工作。按 ``Ctrl+C`` 退出。
+
+**3. 使用 MIPI DSI 和 HDMI 双屏**
+
+断电后把微雪 7-DSI-TOUCH-C 屏接到 ``U30`` （MIPI-B / LCD1），HDMI 显示器接 ``J4``。使用配套 WS7C 双屏配置。核对配置时，在 U-Boot 倒计时内按键，在 **U-Boot** 中执行以下命令。
+
+.. code-block:: text
+
+   printenv connector0_type connector1_type panel1_type outputmode
+   boot
+
+``printenv`` 读取显示参数，``boot`` 继续启动。样板双屏配置如下。若板上为 HDMI 单屏配置，请先取得适配该面板的双屏镜像和配置。
+
+.. code-block:: text
+
+   connector0_type=MIPI-B
+   connector1_type=HDMI-A-A
+   panel1_type=ws7c
+   outputmode=1024x600p60hz
+
+回到 **开发板 Linux**，第一条命令查看 LCD1 上电状态，后两条分别检查 DSI 和 HDMI 的连接状态。
+
+.. code-block:: bash
+
+   # ====> Input:
+   cat /sys/class/aml_lcd/lcd1/power_on
+   cat /sys/class/drm/card*-MIPI-B/status
+   cat /sys/class/drm/card*-HDMI-*/status
+
+预期看到 ``lcd power state: 1`` 和两个 ``connected``。重复上节渲染操作，将窗口移到两个屏幕上分别观察。DSI 屏应显示 1024 × 600，HDMI 屏应显示 1920 × 1080，两屏均能独立刷新。若需触摸操作，另用手指点击屏幕不同位置，核对事件是否落在对应窗口。
+
+.. _a311y3-um-audio:
+
+双麦克风录音与 HDMI 播放
+------------------------
+
+**1. 确认音频设备**
+
+.. code-block:: bash
+
+   # ====> Input:
+   arecord -l
+   aplay -l
+   amixer -c 0 sget 'HDMITX Audio Source Select'
+
+``arecord`` 列出采集设备，查找 ``PDM``。``aplay`` 列出播放设备，查找 ``TDM-B``。``amixer`` 查询 HDMI 音源。样板为声卡 0、录音设备 3、播放设备 1，HDMI 音源为 ``Tdm_B``。若编号不同，请替换下文的 ``hw:声卡号,设备号``。
+
+**2. 录制并回放语音**
+
+使用带扬声器且支持双声道 PCM 的 HDMI 显示器，先调低音量。在录音的 5 秒内对着板载麦克风说话。
+
+.. code-block:: bash
+
+   # ====> Input:
+   wav=$(mktemp /tmp/myzr-audio.XXXXXX)
+   arecord -D hw:0,3 -t wav -f S16_LE -r 48000 -c 2 -d 5 "$wav"
+   aplay -D hw:0,1 "$wav"
+
+``mktemp`` 为录音创建临时文件。``arecord`` 以 48 kHz、16 位、双声道录制 WAV。``aplay`` 将录音送至 TDM-B。录音和播放均应显示 ``Rate 48000 Hz, Stereo``，显示器应能清楚播放刚才的语音。完成后执行 ``rm -- "$wav"`` 删除录音。
+
+若录音完成但听不到声音，检查显示器静音状态和 HDMI 音源。若音源与样例不同，记下原值，执行 ``amixer -c 0 sset 'HDMITX Audio Source Select' Tdm_B`` 切换到 TDM-B 后重试。结束后将命令中的 ``Tdm_B`` 换回原值恢复路由。
+
+H.264 视频编解码与播放
+----------------------
+
+**1. 用测试图验证编解码**
+
+以下示例由 GStreamer 生成 60 帧 1280 × 720 的测试图，适合在未接显示器时检查编解码。两条 ``gst-inspect-1.0`` 分别查询编码器和解码器，均应输出插件信息。
+
+.. code-block:: bash
+
+   # ====> Input:
+   gst-inspect-1.0 amlvenc
+   gst-inspect-1.0 amlv4l2h264dec
+
+.. code-block:: bash
+
+   # ====> Input:
+   gst-launch-1.0 -v videotestsrc num-buffers=60 \
+       ! 'video/x-raw,format=NV12,width=1280,height=720,framerate=30/1' \
+       ! amlvenc ! 'video/x-h264' ! h264parse \
+       ! amlv4l2h264dec is-vaat=true ! fakesink sync=false
+
+``gst-launch-1.0`` 将测试图编码为 H.264，再解析、解码并送到空输出端。``is-vaat=true`` 请求全尺寸 YUV 缓冲区。检查 ``GstFakeSink`` 输入端的 ``caps``，应包含 ``width=(int)1280`` 和 ``height=(int)720``，结束时应出现 ``Got EOS``。若读到 640 × 360，先核对该解码选项。
+
+**2. 在桌面上播放本地视频**
+
+先按 :ref:`图形终端设置 <a311y3-um-wayland>` 设置环境变量。将含 H.264 视频轨的 MP4 文件复制为 ``/data/demo.mp4``。本例只播放视频轨，便于单独检查画面。
+
+.. code-block:: bash
+
+   # ====> Input:
+   gst-launch-1.0 -e filesrc location=/data/demo.mp4 \
+       ! qtdemux name=demux demux.video_0 ! queue ! h264parse \
+       ! amlv4l2h264dec is-vaat=true ! videoconvert ! waylandsink
+
+``gst-launch-1.0`` 从 MP4 提取第一路视频，使用硬件解码器解码后在 Weston 中显示。画面应连续更新，播放完毕返回命令行。按 ``Ctrl+C`` 可提前退出。若提示 ``not-linked``，请先确认文件格式、编码和视频轨。
+
+.. _a311y3-um-camera:
+
+MIPI CSI 与 USB 摄像头
+----------------------
+
+**1. 找到对应的采集节点**
+
+断电后将 IMX462 接 ``U27`` （CSI C），或将 OV5640 接 ``U28`` （CSI A）。确认模组和排线方向与配套资料一致。USB 摄像头可直接接到 ``J1`` 或 ``J2``。使用桌面预览前，先完成 :ref:`图形终端设置 <a311y3-um-wayland>`。
+
+.. code-block:: bash
+
+   # ====> Input:
+   v4l2-ctl --list-devices
+   ls -l /sys/bus/i2c/devices/8-001a/driver /sys/bus/i2c/devices/4-003c/driver
+   systemctl status isp --no-pager
+
+``v4l2-ctl`` 将 V4L2 设备名与视频节点对应起来。后两条用于 MIPI 摄像头。``ls`` 检查传感器是否绑定驱动，``systemctl`` 检查图像信号处理器（ISP）的初始化结果。只接一个模组时，只需检查对应的驱动链接。
+
+.. list-table:: 开发镜像上的采集配置示例
+   :header-rows: 1
+   :class: um-table
+
+   * - 接口与模组
+     - 识别依据
+     - 示例节点
+     - 采集格式
+   * - U27 IMX462
+     - ``8-001a``，IMX290 兼容驱动
+     - 以 ``v4l2-ctl --list-devices`` 实际输出为准
+     - 按节点查询当前格式
+   * - U28 OV5640
+     - ``4-003c``，OV5640 驱动
+     - 以 ``v4l2-ctl --list-devices`` 实际输出为准
+     - 按节点查询当前格式
+   * - USB UVC 摄像头
+     - ``uvcvideo``
+     - 以 ``v4l2-ctl --list-devices`` 输出为准
+     - 依设备枚举结果选择
+
+摄像头采集节点会随驱动配置和外设枚举变化，先在 ``v4l2-ctl --list-devices`` 输出中按摄像头或 ISP 名称查找对应节点，再替换以下命令里的每个 ``/dev/videoN``。USB 摄像头也按名称查找其采集节点。不要根据旧日志或旧板卡记录直接认定节点号。已绑定驱动只表示传感器驱动加载，仍需确认对应采集节点存在并能取流。若出现芯片 ID 读取错误 ``-6``，断电检查模组型号、插座和排线方向，并确认镜像适配实际传感器。
+
+.. code-block:: bash
+
+   # ====> Input:
+   v4l2-ctl -d /dev/videoN --get-fmt-video
+
+**2. 在桌面预览 MIPI 摄像头**
+
+第一条管线直接显示 IMX462 的 NV12 图像。第二条将 OV5640 的 UYVY 图像转换为 NV12 后显示。每次运行一条，遮挡对应镜头确认图像来源，移动物体检查画面是否实时更新。按 ``Ctrl+C`` 释放设备后再切换。
+
+.. code-block:: bash
+
+   # ====> Input:
+   gst-launch-1.0 v4l2src device=/dev/videoN io-mode=mmap \
+       ! 'video/x-raw,format=NV12,width=1920,height=1080' \
+       ! waylandsink sync=false fullscreen=true
+
+.. code-block:: bash
+
+   # ====> Input:
+   gst-launch-1.0 v4l2src device=/dev/videoN io-mode=mmap \
+       ! 'video/x-raw,format=UYVY,width=1920,height=1080' \
+       ! videoconvert ! 'video/x-raw,format=NV12' \
+       ! waylandsink sync=false fullscreen=true
+
+需要双摄同屏时，先确认两路单独预览均正常，再按 :doc:`L61269-TM.测试手册` 中的“MIPI CSI 摄像头预览”运行左右拼屏示例。
+
+**3. 使用 USB 摄像头**
+
+用 ``--list-formats-ext`` 查询摄像头支持的格式、分辨率和帧率。以下示例要求列表包含 MJPG、1920 × 1080、30 fps。若只支持较低分辨率，请同步修改采集和预览参数。
+
+.. code-block:: bash
+
+   # ====> Input:
+   v4l2-ctl -d /dev/videoN --list-formats-ext
+   v4l2-ctl -d /dev/videoN \
+       --set-fmt-video=width=1920,height=1080,pixelformat=MJPG \
+       --set-parm=30 --stream-mmap --stream-count=150 --stream-to=/dev/null
+
+第二条命令将 150 帧写入空设备，便于在无屏幕时验证取流。30 fps 时约 5 秒采完，终端应持续出现采集进度并正常返回。若出现超时，检查所选节点是否提供视频采集功能以及 USB 带宽是否足够。
+
+.. code-block:: bash
+
+   # ====> Input:
+   gst-launch-1.0 v4l2src device=/dev/videoN \
+       ! 'image/jpeg,width=1920,height=1080,framerate=30/1' \
+       ! jpegdec ! videoconvert ! waylandsink sync=false
+
+这条管线将 USB 摄像头的 MJPEG 帧解码后显示在桌面上。按 ``Ctrl+C`` 停止预览后再拔下摄像头。
+
+NPU 图像分类
+------------
+
+**1. 运行随板 MobileNet 示例**
+
+本例使用开发镜像中的 A9 模型和固定输入，验证模型加载、推理和分类结果。``cd`` 切换到样例目录，``ls`` 确认模型、输入数据和参考答案齐全，``./test_nnsample.sh`` 运行各组测试。
+
+.. code-block:: bash
+
+   # ====> Input:
+   cd /usr/bin/nnsample
+   ls mobilenetv1_subgraph_A9.adla 224x224x3_fish_uint8.bin golden.txt
+   ./test_nnsample.sh mobilenetv1_subgraph_A9.adla
+
+**2. 核对推理结果**
+
+.. code-block:: text
+
+   === Running base test ===
+     Actual labels: 2 121 120 125 141
+     Expected labels: 2 121 120 125 141
+     base test pass
+
+   === Test Summary ===
+   All tests passed!
+
+脚本核对基础模式、DMA、软件算子加速和两种动态输入尺寸共 5 组结果。每组的 ``Actual labels`` 应与该组 ``Expected labels`` 一致。第二种动态尺寸的参考值为 ``2 140 13 14 141``。以末尾 ``All tests passed!`` 为整组通过标志。
+
+若某组失败，可在同一目录执行以下命令。第一条只运行基础推理，第二条打印各组参考标签。更换输入或模型后，应使用对应的参考数据。
+
+.. code-block:: bash
+
+   # ====> Input:
+   ./nnsample_yocto mobilenetv1_subgraph_A9.adla 224x224x3_fish_uint8.bin --base
+   cat golden.txt
+
+.. _a311y3-um-header:
+
+J7 扩展排针
+-----------
+
+``J7`` 为 2 × 20 排针，以下编号均指物理针号。断电后按 RevA 原理图确认第 1 脚、信号方向和 I/O 电压。连接测量仪器时将地线接 ``J7.9``，移除会主动驱动待测引脚的扩展板。
+
+**1. 确认引脚用途**
+
+.. list-table:: J7 常用引脚与软件配置
+   :header-rows: 1
+   :class: um-table
+
+   * - 物理针号
+     - 用途
+     - 使用条件
+   * - 3、5
+     - I²C-4 SDA、SCL
+     - 与板载显示和摄像头共用总线
+   * - 27、28
+     - I²C-8 SDA、SCL
+     - 与板载显示和摄像头共用总线
+   * - 8、10
+     - UART_E TX、RX
+     - UART 配置下使用，GPIO 测试配置会占用这两脚
+   * - 7
+     - 保留
+     - 排针测试工具跳过此脚
+
+.. code-block:: bash
+
+   # ====> Input:
+   ls -d /sys/class/leds/j7-*
+   i2cdetect -l
+   ls /dev/i2c-4 /dev/i2c-8
+
+第一条命令列出作为 GPIO 测试输出的物理针号。``i2cdetect -l`` 仅列出 I²C 控制器。最后一条检查两条总线的设备文件。外接模块应使用空闲地址，按模块手册核对供电和上拉电压。
+
+若已接入配套摄像头，执行 ``ls -l /sys/bus/i2c/devices/4-003c/driver`` 检查 I²C-4 上的 OV5640，或执行 ``ls -l /sys/bus/i2c/devices/8-001a/driver`` 检查 I²C-8 上的 IMX462。链接指向对应驱动后，再按 :ref:`a311y3-um-camera` 取流，确认设备能实际工作。
+
+**2. 观察单路 GPIO 波形**
+
+使用包含 ``myzr-j7-led`` 和 ``j7-08`` 节点的镜像。将高阻示波器探头接到 ``J7.8``。先执行下列两条命令，观察至少 3 个周期。
+
+.. code-block:: bash
+
+   # ====> Input:
+   myzr-j7-led 8 start
+   cat /sys/class/leds/j7-08/hr_pattern
+
+``start`` 启动第 8 脚的周期输出。``cat`` 读取软件设置，应显示 ``1 750 1 0 0 750 0 0``。示波器应观测到高、低电平各约 750 ms，周期约 1.5 秒。电平幅值以实际测量为准。
+
+.. code-block:: bash
+
+   # ====> Input:
+   myzr-j7-led 8 stop
+   cat /sys/class/leds/j7-08/brightness
+
+``stop`` 停止输出并拉低该脚。``cat`` 应返回 ``0``，示波器应显示稳定低电平。如需逐路验证全部 23 个节点，请参看 :doc:`L61269-TM.测试手册` 的 J7 批量输出步骤。
+
+**3. 使用 UART_E 收发数据**
+
+使用已启用 UART_E 并释放 J7.8、J7.10 GPIO 占用的设备树。断电后将 J7.8 接电平匹配的 USB 转 UART 适配器 RX，J7.10 接 TX，J7.9 接 GND。电脑打开适配器对应串口，设置 ``115200 8N1``、无流控。调试命令仍从 ``CON2`` 的 921600 串口输入。
+
+.. code-block:: bash
+
+   # ====> Input:
+   cat /proc/consoles
+   ls -l /sys/class/tty/ttyS*/device
+
+``cat`` 列出正在使用的系统控制台，``ls`` 显示串口与控制器的对应关系。根据交付设备树核对 UART_E 节点，排除调试控制台。把下面的 ``ttySX`` 换为核实后的节点，未启用 UART_E 时跳过本例。
+
+.. code-block:: bash
+
+   # ====> Input:
+   port=/dev/ttySX
+   stty -F "$port" 115200 raw -echo cs8 -cstopb -parenb -crtscts
+   printf 'MYZR to PC\n' > "$port"
+   timeout 15 cat "$port"
+
+第一行指定串口。``stty`` 设置原始模式和串口参数。``printf`` 向电脑发送一行文本。``timeout`` 让 ``cat`` 在 15 秒内读取返回数据。电脑应收到 ``MYZR to PC``，此时从电脑发送 ``PC to MYZR``，板端应显示相同内容。
+
+**4. 核对 SPI 和 PWM 复用条件**
+
+RevA 的 J7.19、J7.21、J7.23、J7.24、J7.26 分别对应 SPI 的 MOSI、MISO、SCLK、SS0、SS1。板级原理图网络名使用 ``SPI_A``，核对 A311Y3 的 GPIOZ 复用表时使用 ``SPI_B``。这些针脚在 GPIO 测试镜像中由 ``j7-leds`` 占用。
+
+.. code-block:: bash
+
+   # ====> Input:
+   ls /sys/class/spi_master/
+   ls /sys/bus/spi/devices/
+   ls /sys/class/pwm/
+
+三条命令分别列出 SPI 主控制器、已声明的 SPI 外设和 PWM 控制器。先按设备树中的引脚组核对它们是否引出到 J7。若只看到对应的 ``j7-*`` 输出节点，需使用已释放这些 GPIO 并启用目标复用功能的镜像。停止闪烁只会拉低输出，无法切换引脚复用。
+
+.. _a311y3-um-power:
+
+RTC、休眠与电源管理
+-------------------
+
+**1. 设置外置 RTC 并验证断电走时**
+
+``J5`` 为外置 RTC 的备电接口。断电后接好规格和极性匹配的备电单元。开发镜像使用 ``rtc0`` 保存断电时间，使用片内 ``rtc1`` 定时唤醒。
+
+.. code-block:: bash
+
+   # ====> Input:
+   cat /sys/class/rtc/rtc0/name /sys/class/rtc/rtc0/hctosys
+   hwclock -r -u -f /dev/rtc0
+   date -u
+   timedatectl status
+
+``cat`` 查看时钟型号和本次开机取时结果。``hwclock`` 按 UTC 读取外置 RTC，``date`` 显示 Linux 当前 UTC 时间，``timedatectl`` 用于确认系统校时状态。样板外置时钟名为 ``rtc-RSM85063 0-0051``，开机取时成功时 ``hctosys`` 为 ``1``。
+
+若首次读取提示 ``Invalid argument``，先确认系统时间准确，再执行 ``hwclock -w -u -f /dev/rtc0`` 将时间写入外置 RTC。保持 J5 备电，断开有线和无线网络，记录时间，用 ``systemctl poweroff`` 关机。待系统停机后断开主电源和可能反向供电的 USB 连接。
+
+等待约一分钟后重新上电，在联网前重复上述读取操作。RTC 的时间增量应与实际经过的时间基本一致，包括关机和重新启动的用时。若时间丢失，检查备电极性、接触和电池电压。
+
+**2. 检查电源键和休眠条件**
+
+.. code-block:: bash
+
+   # ====> Input:
+   grep -A 5 ip6232_pwrkey /proc/bus/input/devices
+   cat /sys/power/state
+   cat /sys/power/mem_sleep
+   cat /sys/class/rtc/rtc1/device/power/wakeup
+   cat /sys/class/rtc/rtc1/wakealarm
+
+``grep`` 查找 ``K1`` 的电源键输入设备。四条 ``cat`` 依次列出休眠类型、当前内存休眠模式、RTC1 唤醒开关和已有闹钟。按键事件的处理取决于系统电源策略。验证短按动作前先保存工作。
+
+确认系统支持 ``freeze`` 和 ``mem``，唤醒开关为 ``enabled``，闹钟为空。测试深睡还应看到 ``[deep]``。已有定时任务时等待其完成。使用串口记录日志，停止存储写入并保持主电源连接。
+
+**3. 定时唤醒与恢复检查**
+
+先执行 ``myzr-power-test freeze`` 进入浅度休眠。脚本同步片内 RTC1 并设置 10 秒闹钟。唤醒后立即执行 ``echo $?`` 查看脚本退出码，``cat`` 依次读取成功、失败计数。
+
+.. code-block:: bash
+
+   # ====> Input:
+   myzr-power-test freeze
+   echo $?
+   cat /sys/power/suspend_stats/success /sys/power/suspend_stats/fail
+
+浅睡恢复后执行 ``myzr-power-test mem`` 验证深度休眠。再次读取退出码和计数，最后用 ``dmesg`` 筛选休眠进入、退出和外设报错信息。
+
+.. code-block:: bash
+
+   # ====> Input:
+   myzr-power-test mem
+   echo $?
+   cat /sys/power/suspend_stats/success /sys/power/suspend_stats/fail
+   dmesg | grep -E 'PM: suspend entry|PM: suspend exit|failed to suspend|nvme_suspend'
+
+.. code-block:: text
+
+   Entering mem with a 10 second RTC1 alarm
+   Resume after 11s, suspend success counter 1 -> 2
+   0
+   2
+   0
+
+每次成功后脚本退出码为 ``0``，成功计数增加 1，失败计数不变。恢复后移动鼠标、重新登录 SSH，并读取已挂载的文件。若出现 ``nvme_suspend returns -16``，先检查 ``J3`` 的 NVMe 控制器是否仍为 ``live``。
+
+**4. 重启、关机与看门狗**
+
+保存文件并停止写入后，用 ``systemctl reboot`` 正常重启，或用 ``systemctl poweroff`` 关闭系统。待串口显示关机完成后再断电。``K3`` 为硬件复位键，按下会中断当前任务。
+
+.. warning::
+
+   以下看门狗测试会强制复位整机。仅在需要验证超时恢复时执行。先保存工作、停止写入并卸载可移动数据卷，保持 ``CON2`` 连续记录日志。
+
+.. code-block:: bash
+
+   # ====> Input:
+   cat /proc/sys/kernel/random/boot_id
+   myzr-power-test watchdog-reset
+
+第一条命令记录当前启动 ID。第二条触发 5 秒看门狗超时。若提示 ``Watchdog timeout test unavailable``，当前镜像未提供该测试入口。复位并重新登录后执行以下命令。
+
+.. code-block:: bash
+
+   # ====> Input:
+   cat /proc/sys/kernel/random/boot_id
+   grep -o 'reboot_mode=[^ ]*' /proc/cmdline
+   systemctl is-system-running
+
+``cat`` 读取新启动 ID，``grep`` 提取复位来源，``systemctl`` 确认系统恢复运行。应看到 ID 改变、复位原因为 ``watchdog`` 或 ``watchdog_reboot``，并最终回到 ``running``。
+
+.. _a311y3-um-diag:
+
+故障定位与日志收集
+------------------
+
+**1. 找到失败的服务或设备**
+
+.. code-block:: bash
+
+   # ====> Input:
+   systemctl --failed --no-pager
+   journalctl -b -p err --no-pager
+   lsblk -f
+   findmnt /factory
+   findmnt /vendor
+
+``systemctl`` 列出失败单元，正常示例为 ``0 loaded units listed.``。``journalctl`` 显示本次启动的错误日志。``lsblk`` 核对分区和文件系统。两条 ``findmnt`` 分别确认出厂数据分区和厂商分区是否挂载。
+
+若启动停在 Emergency Shell，检查串口中首次出现的设备等待超时或挂载错误，并按 :doc:`L61269-BM.启动手册` 对照分区。若只有某个外设异常，先核对该接口的设备节点、驱动绑定和连接状态，再检查对应服务日志。
+
+**2. 导出本次启动日志**
+
+在开发板上用 ``mktemp`` 创建临时目录。``uname`` 保存内核信息，``dmesg`` 保存内核日志，``journalctl`` 保存本次启动的系统日志。最后用 ``echo`` 打印目录名。
+
+.. code-block:: bash
+
+   # ====> Input:
+   logs=$(mktemp -d /tmp/myzr-log.XXXXXX)
+   uname -a > "$logs/version.txt"
+   dmesg > "$logs/kernel.txt"
+   journalctl -b --no-pager > "$logs/boot.txt"
+   echo "$logs"
+
+在 **电脑** 上将示例地址和目录替换为实际值。以下 ``scp`` 命令将日志目录复制到当前目录。``/tmp`` 为临时存储，请在重启前完成复制。
+
+.. code-block:: bash
+
+   # ====> Input:
+   scp -O -r root@192.168.137.100:/tmp/myzr-log.ABC123 .
+
+反馈问题时请附上板卡版本、固件文件名、外设型号、接口位置、复现步骤和异常输出。若系统无法登录，请从上电前开始保存串口日志。发送前检查日志中的网络标识和个人信息。
+
+参考资料
+--------
+
+* :doc:`HM.硬件手册` 和《MYZR_A311Y3_PI RevA 原理图》提供接口定义及接线依据。
+* Amlogic《Linux Yocto 4.0 BSP A311Y3 Release Notes》，202610，提供 BSP 配置及软件组件说明。
