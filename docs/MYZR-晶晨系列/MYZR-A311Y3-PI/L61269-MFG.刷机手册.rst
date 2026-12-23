@@ -1,58 +1,246 @@
+.. raw:: html
+
+   <style>
+   h1 {
+       color: #4CAF50;
+   }
+   .wy-table-responsive table.mfg-table {
+       width: 100%;
+   }
+   .wy-table-responsive table.mfg-table td:first-child {
+       width: 26%;
+   }
+   .wy-table-responsive table.mfg-table td {
+       white-space: normal;
+       overflow-wrap: anywhere;
+   }
+   </style>
+
+
 刷机手册
 ========
 
-准备同一构建生成的镜像、原厂烧录工具和 USB 数据线。完整烧录可能清除 eMMC 数据，操作前备份用户数据。核对镜像交付标注的产品、硬件版本和内存配置，并比对发布方提供的 SHA-256。
+本手册以 MYZR-A311Y3-PI RevA 为例，介绍如何在 Windows 电脑上通过 USB 将 Linux 镜像写入板载存储，并在启动后检查更新结果。首次安装或恢复系统时请选择完整镜像烧录。
+
+.. contents:: 本页目录
+   :local:
+   :depth: 1
+
+选择刷机方式
+------------
+
+.. list-table:: 表 1　按更新内容选择工具和镜像
+   :header-rows: 1
+   :class: mfg-table
+
+   * - 更新内容
+     - 使用条件与操作入口
+   * - 安装或恢复整套系统
+     - 准备 ``aml_upgrade_package.img``，使用 :ref:`V3 烧录完整镜像 <a311y3-mfg-full>`。
+   * - 更新设备树、内核或根文件系统
+     - 开发板能进入 U-Boot，且新镜像与板上分区布局兼容时，使用 :ref:`ADNL 更新指定分区 <a311y3-mfg-adnl>`。
+
+.. warning::
+
+   完整烧录可能清除板载存储中的数据。更新单个分区也会覆盖该分区的原有内容。操作前请将重要文件备份到电脑，并核对交付说明中有关设备标定数据和用户分区的保留要求。
+
+开始前的准备
+------------
+
+**1. 准备电脑和工具**
+
+首次使用时，按 :doc:`V3.烧录工具安装指南` 安装 Amlogic USB Burning Tool V3 和 DNL 驱动。整包烧录示例使用 ``Aml_Burn_Tool`` V3.3.9，分区更新示例使用 Windows 版 ``adnl.exe`` 2.8.2。
+
+**2. 核对镜像**
+
+从产品资料中选择与板卡型号、硬件版本和内存容量匹配的固件。自行编译时，按 :doc:`L61269-MM.编译手册` 获取镜像。需要同时更新多个分区时，选用同一次构建生成的配套文件。
+
+将镜像复制到电脑本地目录。以下示例使用 ``D:\my-work\MY-A311Y3``。复制完成后，在 **Windows PowerShell** 中执行以下命令。校验分区镜像时，将路径和文件名替换为实际值。
+
+.. code-block:: powershell
+
+   Get-FileHash -Algorithm SHA256 'D:\my-work\MY-A311Y3\aml_upgrade_package.img'
+
+``Get-FileHash`` 计算文件的 SHA-256 校验值。将 ``Hash`` 栏的完整内容与发布方提供的校验值逐位比对。若两者不同，请重新获取文件并再次校验。
+
+**3. 找到接口和按键**
+
+将开发板正面朝上，网口和 USB Type-A 接口朝向自己。左侧有两个 USB-C 接口，右侧排针旁是 ``K2``。断开主电源，取出背面 ``J6`` 中的 TF 卡。
+
+.. figure:: images/qsg-reva-front.jpg
+   :alt: RevA 正面，左侧为 CON1 和 CON2，右侧排针旁为 K2，靠近板边的双层 USB 2.0 插座为 J1
+   :width: 100%
+   :align: center
+
+   图 1　MYZR-A311Y3-PI 正面接口与按键
+
+.. attention::
+
+   将 USB-PD 电源接到 ``CON1`` （Power In）。``CON2`` （Debug）用于连接电脑调试串口，误接电源可能损坏开发板。
+
+.. list-table:: 表 2　刷机接线
+   :header-rows: 1
+   :class: mfg-table
+
+   * - 板端丝印
+     - 连接方法
+   * - CON2（调试）
+     - 用 USB-A 转 USB-C 数据线连接电脑，查看启动日志或输入 U-Boot 命令。
+   * - J1（烧录）
+     - 用双头 USB-A 烧录线连接电脑和 USB 下载口（J1 双层插座下层）。
+   * - CON1（电源）
+     - 备好配套 USB-PD 电源，按下一章选定的方式上电。
+
+.. figure:: ../../../image/MYZR-晶晨系列/MYZR-A311Y3-PI/侧面.png
+   :alt: 从网口一侧看，左侧为网口 U19，中间为 USB 3.0 插座 J2，右侧为 USB 2.0 插座 J1
+   :width: 75%
+   :align: center
+
+   图 2　烧录线接最右侧 J1 的 USB D 下载口
+
+.. _a311y3-mfg-mode:
+
+进入下载模式
+------------
+
+确认电脑上的烧录工具处于停止状态。接好 ``CON2`` 和 ``J1`` 后，在电脑上打开 ``USB-SERIAL CH340`` 对应的串口。设置 **921600 波特率、8 数据位、无校验、1 停止位、无流控**。串口号的查找方法见 :doc:`QSG.快速开始指南`。
+
+**1. 选择一种方式进入下载模式**
+
+* **首次安装或无法进入 U-Boot**　按住 ``K2``，将电源接入 ``CON1``。待电脑识别到 USB 下载设备后松开 ``K2``，继续检查设备连接，随后使用完整镜像烧录。
+* **已有可用的 U-Boot**　松开 ``K2``，将电源接入 ``CON1``。串口出现 ``Hit any key to stop autoboot`` 时按任意键。看到 ``a9_by401#`` 后，在 **开发板串口终端** 输入以下命令并按回车。
+
+.. code-block:: text
+
+   adnl
+
+``adnl`` 让 U-Boot 进入 USB 下载模式，等待电脑发送烧录命令。若已进入 Linux，可在保存数据后执行 ``systemctl reboot`` 重新启动，在倒计时内按键。
+
+**2. 在电脑上确认设备连接**
+
+打开 Windows 设备管理器，展开 ``Universal Serial Bus devices``。看到 ``android_winusb`` 且设备名旁没有黄色感叹号后，按所选方式进入 :ref:`a311y3-mfg-full` 或 :ref:`a311y3-mfg-adnl`。
+
+.. figure:: images/v3-tool/v3-winusb.png
+   :alt: Windows 设备管理器中显示 android_winusb 下载设备
+   :align: center
+
+   图 3　Windows 识别到 USB 下载设备
+
+.. _a311y3-mfg-full:
 
 Windows 完整镜像烧录
 --------------------
 
-Amlogic Release Notes 为完整镜像提供 Windows USB Burning Tool V3，列出的工具版本为 ``V3.1.8``。Linux 主机可使用随 BSP 或下载工具包提供的 ``adnl_burn_pkg``，按该版本的说明使用完整镜像。
+**1. 导入完整镜像**
 
-首次使用时，请按 :doc:`V3.烧录工具安装指南` 安装工具和 DNL 驱动。连接处于下载模式的开发板后，在 Windows 设备管理器中确认设备显示为 ``android_winusb``。
+在电脑上打开 ``Aml_Burn_Tool``，确认设备列表中出现目标开发板。在“设置”菜单中选择导入升级包，打开 ``aml_upgrade_package.img``，等待工具完成镜像检查。
 
-.. toctree::
-   :hidden:
-   :maxdepth: 1
+.. figure:: images/v3-tool/v3-main-window.png
+   :alt: V3 烧录工具主窗口，设备列表显示 Connect 0%，右侧为开始按钮和烧录配置
+   :width: 100%
+   :align: center
 
-   V3.烧录工具安装指南
+   图 4　V3 工具连接示例（V3.3.9），Connect 0% 表示设备已连接
 
-1. 打开 Amlogic USB Burning Tool，导入 ``aml_upgrade_package.img``。按交付说明选择擦除选项，尤其是保留设备标定或用户分区的要求。
-2. 将下载线接到板上 J1 中对应 SoC USB D 的下载口。J1 是双层插座，请按交付资料确认 USB D 所在层。调试日志通过 CON2 采集。
-3. 板上有可用 U-Boot 时，打断自动启动并在 ``a9_by401#`` 下执行 ``adnl``。需要 Boot ROM 下载时，RevA 由 K2 控制 USB 启动绑带，按交付硬件说明进入下载模式。
-4. 在烧录工具确认已识别目标后启动烧录。等待工具显示烧录成功，结束烧录状态，断开下载线后正常上电。按 :doc:`L61269-BM.启动手册` 检查启动和挂载。
+**2. 核对配置并开始烧录**
 
-本手册的板端更新实测使用下述 ADNL 分区写入流程。完整包烧录步骤依据 Amlogic Release Notes 和 RevA 下载口设计。
+按本次固件的交付说明核对“擦除Flash”、擦除方式和“烧录后重启”。图 4 仅展示控件位置。确认目标设备和镜像无误后，单击“开始”。写入期间保持供电和 USB 连接。
+
+**3. 确认烧录结果**
+
+等待目标设备的状态栏显示烧录成功，核对成功和失败计数。单板烧录时应成功 1 台、失败 0 台。若工具仍处于烧录状态，单击“停止”，再拔下 ``J1`` 烧录线。
+
+已选择 ``烧录后重启`` 时，通过串口观察启动过程。需要手动启动时，确认烧录已结束，松开 ``K2`` 后重新上电。直接转到 :ref:`a311y3-mfg-check`。
+
+.. _a311y3-mfg-adnl:
 
 Windows ADNL 分区更新
 ---------------------
 
-适用于板上已有可用 U-Boot，且分区布局和新镜像兼容的情况。本例用 Windows ``adnl.exe`` 2.8.2。先确认图形烧录工具未处于烧录状态。将要使用的镜像复制到本地目录，等待复制完成。Windows 可用 ``Get-FileHash -Algorithm SHA256`` 比对文件校验值。
+**1. 查找下载设备**
 
-1. 打开调试串口。重启并在 U-Boot 倒计时内按键。看到 ``a9_by401#`` 后，在板端输入以下命令。
+先确认 V3 工具已结束烧录并关闭窗口。按 :ref:`a311y3-mfg-mode` 中的 U-Boot 方式进入下载模式。在 ``adnl.exe`` 所在文件夹打开 **Windows PowerShell**，以下命令均在此窗口执行。
 
-   .. code-block:: text
+.. code-block:: powershell
 
-      adnl
+   .\adnl.exe devices
 
-2. 在 Windows PowerShell 切换到 ADNL 工具目录，检查下载设备。以下路径以固件存放在 ``C:\firmware\A311Y3`` 为例。
+``devices`` 列出当前下载设备。确认列表中只有本次要更新的开发板后再写入。列表为空时，先按 :ref:`a311y3-mfg-faq` 检查连接。
 
-   .. code-block:: powershell
+**2. 只写入需要更新的分区**
 
-      .\adnl.exe devices
+以下三个示例分别对应不同的更新内容。``-p`` 指定板端逻辑分区名，``-f`` 指定电脑上的镜像文件。每次写入都要等到工具输出 ``mwrite finish`` 和 ``OKAY``，再进行下一步。
 
-3. 列表出现目标设备后，按需执行下列分区更新命令。只验证 DTS 改动时，执行第一行即可。内核和根文件系统更新时，按同一构建的产物和变更范围选择镜像。
+**设备树**　只修改引脚、外设或其他设备树配置时，将编译生成的组合设备树 ``dtb.img`` 写入 ``_aml_dtb`` 分区。
 
-   .. code-block:: powershell
+.. code-block:: powershell
 
-      .\adnl.exe partition -p _aml_dtb -f 'C:\firmware\A311Y3\dtb.img'
-      .\adnl.exe partition -p boot -f 'C:\firmware\A311Y3\boot.img'
-      .\adnl.exe partition -p system -f 'C:\firmware\A311Y3\rootfs.ext4.img2simg'
+   .\adnl.exe partition -p _aml_dtb -f 'D:\my-work\MY-A311Y3\dtb.img'
 
-4. 每次写入都须等待工具出现 ``mwrite finish`` 和 ``OKAY`` 后再继续。若设备未列出，核对板端是否进入 ADNL、下载线是否接到 USB D、Windows 驱动及烧录工具占用情况。若设备管理器中 DNL 设备带黄色感叹号，请按 :ref:`a311y3-v3-driver` 中的步骤更新驱动。若写入命令报错，先核对文件路径和镜像校验值。
-5. 选定分区全部写入成功后，在 Windows 重启设备。随后在串口确认新系统启动以及相应功能。
+**内核**　将包含新内核的启动镜像 ``boot.img`` 写入 ``boot`` 分区。若同时修改了内核模块，按交付说明同步更新包含配套模块的文件系统。
 
-   .. code-block:: powershell
+.. code-block:: powershell
 
-      .\adnl.exe reboot
+   .\adnl.exe partition -p boot -f 'D:\my-work\MY-A311Y3\boot.img'
 
-``aml_upgrade_package.img`` 是整包烧录输入。上述 ``dtb.img``、``boot.img`` 和 ``rootfs.ext4.img2simg`` 是分别写入对应分区的产物。
+**根文件系统**　更新系统软件包或服务时，将稀疏镜像 ``rootfs.ext4.img2simg`` 写入 ``system`` 分区。
+
+.. code-block:: powershell
+
+   .\adnl.exe partition -p system -f 'D:\my-work\MY-A311Y3\rootfs.ext4.img2simg'
+
+**3. 重启开发板**
+
+确认所选分区全部写入成功，松开 ``K2`` 后执行以下命令。
+
+.. code-block:: powershell
+
+   .\adnl.exe reboot
+
+``reboot`` 让开发板退出下载模式并重启。待设备退出下载模式后，拔下 ``J1`` 烧录线，保留 ``CON2`` 调试线。
+
+.. _a311y3-mfg-check:
+
+检查启动和更新结果
+------------------
+
+**1. 确认系统启动**
+
+等待串口倒计时结束。开发镜像自动登录后，看到 ``root@mesona9-by401-6:~#`` 提示符，在 **开发板 Linux 终端** 执行以下命令。
+
+.. code-block:: bash
+
+   uname -r
+   strings /proc/device-tree/compatible
+   findmnt -no SOURCE,FSTYPE /
+   systemctl is-system-running
+   systemctl --failed --no-pager
+
+``uname`` 显示内核版本。``strings`` 读取设备树兼容标识。``findmnt`` 显示根分区来源和文件系统类型。两条 ``systemctl`` 命令分别查询系统运行状态和失败单元。
+
+以下为 4 GB 开发板使用 Linux 6.12.69 镜像时的输出节选。
+
+.. code-block:: text
+
+   6.12.69-amlogic
+   a9_a311y3_by401-4g-v1
+   /dev/system ext4
+   running
+   0 loaded units listed.
+
+内核和设备树应与所选镜像匹配，根分区应正常挂载，系统状态为 ``running``，失败单元为 0。若显示 ``starting``，等待初始化完成后再查。
+
+**2. 验证本次修改**
+
+同一版本内更新设备树或内核时，版本号和兼容标识可能相同。请按 :doc:`L61269-UM.用户手册` 复测本次修改的接口。例如，修改网口配置后，接上网线并检查链路、地址和通信。更新根文件系统后，检查目标软件版本或服务状态。
+
+.. _a311y3-mfg-faq:
+
+常见问题
+--------
+
+* **只能看到 CH340 串口**　检查 ``J1`` 的 USB D 下载口和双头 USB-A 数据线。确认电脑同时接入烧录线后，按 :ref:`a311y3-mfg-mode` 重新操作。
+* **下载设备带黄色感叹号**　按 :ref:`a311y3-v3-driver` 更新 DNL 驱动，待设备管理器显示 ``android_winusb`` 后重试。
+* **ADNL 设备列表为空**　确认串口已执行 ``adnl``，关闭占用下载设备的烧录工具，再执行 ``.\adnl.exe devices`` 检查连接。
+* **镜像导入或写入失败**　保存工具报错、分区名和串口日志。核对镜像类型、本地路径及 SHA-256。分区写入中断时，重新确认设备连接并补写失败的分区，成功后再重启。
+* **启动停在 Emergency Shell 或显示 degraded**　保存从上电开始的串口日志，按 :doc:`L61269-BM.启动手册` 核对分区和挂载状态，再按 :doc:`L61269-UM.用户手册` 检查失败服务。
