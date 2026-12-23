@@ -1,0 +1,1628 @@
+系统验证手册
+============
+
+本手册以 MYZR-A311Y3-PI RevA（4 GB 内存、64 GB eMMC）和 Linux 6.12.69 / Yocto 4.0 镜像为例，介绍如何验证系统、板载接口和外接设备。首次接线请先阅读 :doc:`QSG.快速开始指南`。需要了解日常使用方法时，请参阅 :doc:`L61269-UM.用户手册`。
+
+.. raw:: html
+
+   <style>
+   .wy-table-responsive table.svm-table { width: 100%; }
+   .wy-table-responsive table.svm-table td {
+       white-space: normal;
+       overflow-wrap: anywhere;
+   }
+   </style>
+
+.. contents:: 本页目录
+   :local:
+   :depth: 1
+
+开始前的准备
+------------
+
+**1. 接线并打开串口**
+
+断电后接好本轮要用的排线、转接板和外设。用 USB 数据线连接电脑和 ``CON2`` （Debug），打开 CH340 对应串口，设置 **921600 波特率、8 数据位、无校验、1 停止位、无流控**。将配套 USB-PD 电源接到 ``CON1`` （Power In）。开启串口日志记录，再给开发板上电。
+
+.. figure:: images/qsg-reva-front.jpg
+   :alt: MYZR-A311Y3-PI RevA 正面，CON1 为电源，CON2 为调试串口
+   :width: 100%
+   :align: center
+
+   开发板正面接口。TF 卡座 J6 位于背面。
+
+**2. 选择验证项目**
+
+先确认系统正常启动，再按接口选择项目。更换排线、转接板或 J7 接线前先关机断电。休眠和复位会中断当前操作，请保存数据并结束读写，最后再验证看门狗超时复位。
+
+.. list-table:: 按接口选择验证项目
+   :header-rows: 1
+   :class: svm-table
+
+   * - 验证项目
+     - 接口或器件
+     - 准备条件
+   * - `系统启动与服务`_
+     - CON1、CON2
+     - 电源、调试串口和启动日志
+   * - `网络与蓝牙`_
+     - U19、U24
+     - 千兆网络、运行 iperf3 的电脑、无线热点、可发现的蓝牙设备
+   * - `存储与 USB`_
+     - U2、J1、J2、J3、J6
+     - 可写 U 盘、TF 卡、PCIe 转接板及 NVMe SSD
+   * - `音频与显示`_
+     - U34、U35、J4、U29、U30
+     - 带扬声器的 HDMI 显示器、微雪 7-DSI-TOUCH-C 屏及配套排线
+   * - `摄像头与图像处理`_
+     - U27、U28、USB 主机口、J4
+     - IMX462、OV5640、USB 摄像头及配套的图形和推理组件
+   * - `J7 扩展排针`_
+     - J7
+     - 对应引脚配置、示波器、万用表、电平匹配的 USB 转 UART 适配器
+   * - `时钟与电源管理`_
+     - J5、U36、K1、U3、CON2
+     - RTC 备电单元、支持定时唤醒及看门狗测试的镜像
+
+**3. 执行命令并记录结果**
+
+* **操作位置**　默认在开发板 Linux 串口终端以管理员账户执行。标有“电脑”或“U-Boot”的命令请切换到对应终端。同一项目使用同一终端，按顺序逐段执行。行尾的 ``\`` 表示命令在下一行继续。
+* **示例参数**　机型、地址、设备节点和挂载点以本机查询结果为准。``echo $?`` 读取上一条命令的退出码，请紧接着执行。输出示例只列出需要核对的字段。
+* **记录内容**　每块板记录硬件版本、镜像文件名和版本、接口与端口位置、外设型号、实测输出及结论。性能数据按约定指标验收，文中的样板数据仅供对照。
+* **记录结论**　完成操作且满足判据记为“通过”。条件齐备但结果不符记为“失败”，保存日志和复现步骤。缺少外设、镜像功能或实测证据时记为“待测”，写明原因。一次测试包含多个接口或子项时，分别记录结果。
+
+系统启动与服务
+--------------
+
+`串口与系统启动`_　·　`启动服务诊断`_
+
+串口与系统启动
+~~~~~~~~~~~~~~
+
+**接口丝印**　CON2（Type-C 调试串口），CON1（Type-C 电源）。
+
+**验证说明**　检查串口收发、eMMC 启动、内核与设备树版本，以及系统服务总体状态。
+
+**操作步骤**
+
+通过 ``CON2`` 观察启动日志。按回车并登录 Linux，先核对运行中的系统和启动盘。
+
+.. code-block:: bash
+
+   uname -r
+   grep '^VERSION_ID=' /etc/os-release
+   tr '\000' '\n' < /proc/device-tree/compatible
+   findmnt -no SOURCE,FSTYPE /
+
+``uname`` 显示内核版本。``grep`` 读取 Poky 发行版版本号。``tr`` 将各条设备树兼容字符串分行显示。``findmnt`` 显示根文件系统所在设备和格式。
+
+等待启动完成后，检查系统状态和内存。
+
+.. code-block:: bash
+
+   systemctl is-system-running
+   systemctl --failed --no-pager
+   free -h
+
+第一条 ``systemctl`` 查询系统运行状态，第二条列出失败单元。``free -h`` 显示内存和交换空间，在 ``Mem:`` 行查看 ``total``。
+
+**预期输出**
+
+.. code-block:: text
+
+   6.12.69-amlogic
+   VERSION_ID=4.0.35
+   a9_a311y3_by401-4g-v1
+   /dev/system ext4
+   running
+   0 loaded units listed.
+
+4 GB 样板扣除保留区后约有 3.8 GiB 可用作系统内存。
+
+**结果判定**　串口收发清晰，内核、发行版和设备树与交付镜像一致。根分区来自 ``/dev/system`` 或其对应的板载 eMMC 分区，系统状态为 ``running``，失败单元为 0。
+
+**异常处理**　串口乱码时核对端口和波特率。显示 ``starting`` 时稍后再查。若为 ``degraded`` 或进入 Emergency Shell，按 `启动服务诊断`_ 检查失败单元及分区。
+
+启动服务诊断
+~~~~~~~~~~~~
+
+**接口丝印**　CON2（Type-C 调试串口）。
+
+**验证说明**　检查镜像的 Wi-Fi、系统配置及有条件启动的 Boa、psplash 和 ISP 初始化服务。
+
+**操作步骤**
+
+先检查本次启动需要的挂载点。以下四条 ``findmnt`` 依次显示根目录、出厂数据、厂商文件和用户数据所在的设备及文件系统类型。
+
+.. code-block:: bash
+
+   findmnt -no SOURCE,FSTYPE -M /
+   findmnt -no SOURCE,FSTYPE -M /factory
+   findmnt -no SOURCE,FSTYPE -M /vendor
+   findmnt -no SOURCE,FSTYPE -M /data
+
+再查看失败单元和对应的启动日志。
+
+.. code-block:: bash
+
+   systemctl --failed --no-pager
+   systemctl status system-config wifi wpa_supplicant --no-pager
+   journalctl -b -u wifi -u wpa_supplicant --no-pager
+   journalctl -b --no-pager -u boa -u psplash-start -u psplash-systemd -u psplash-quit -u isp
+
+第一条 ``systemctl`` 列出失败单元。第二条查看系统配置和无线服务状态。第一条 ``journalctl`` 筛选本次启动的无线日志。第二条检查 Boa、psplash 和 ISP 初始化过程。
+
+**预期输出**
+
+本例的挂载源依次为 ``/dev/system``、``/dev/factory``、``/dev/vendor`` 和 ``/dev/data``，也可显示对应的 eMMC 分区。失败单元数为 0，``system-config``、``wifi`` 和 ``wpa_supplicant`` 执行成功。未提供 ``/var/www`` 或 ``/dev/fb1`` 时，相应的 Boa 或 psplash 单元可显示条件未满足。没有已绑定的 CSI 传感器时，ISP 可显示 ``No supported CSI sensor is bound; skipping ISP startup.``，随后以 ``0/SUCCESS`` 退出。此时 ``inactive (dead)`` 符合预期。
+
+**结果判定**　所需分区均已挂载，必需服务启动成功，条件单元的行为符合本次镜像和外设配置，失败单元为 0。
+
+**异常处理**　对失败的单元执行 ``journalctl -b -u 单元名 --no-pager``，查看本次启动的错误。若提示挂载超时，核对上方挂载结果和启动日志中的设备名。
+
+网络与蓝牙
+----------
+
+`千兆以太网`_　·　`SSH 开机监听与登录`_　·　`Wi-Fi 扫描与联网`_　·　`Wi-Fi 空闲日志`_　·　`蓝牙启动与设备扫描`_
+
+千兆以太网
+~~~~~~~~~~
+
+**接口丝印**　U19（RJ45 千兆网口），U20（板载 RTL8211F）。
+
+**验证说明**　检查千兆全双工协商、DHCP、局域网连通性和双向 TCP 吞吐。
+
+**操作步骤**
+
+**电脑**　将电脑和开发板接入同一千兆网络，允许 ICMP 和 TCP 5201 端口通信。用 ``iperf3 -s`` 启动吞吐测试服务，保持窗口打开。测试结束后按 ``Ctrl+C`` 退出。
+
+.. code-block:: bash
+
+   iperf3 -s
+
+**开发板**　用 ``ethtool`` 查看速率、双工方式和链路状态。加 ``-P`` 查询驱动报告的永久 MAC 地址。``ip`` 显示有线 IPv4 地址和掩码。``networkctl`` 用于核对接口的 DHCP 租约。
+
+.. code-block:: bash
+
+   ethtool eth0
+   ethtool -P eth0
+   ip -br -4 address show dev eth0
+   networkctl status eth0 --no-pager
+
+将 ``peer`` 改为电脑的有线 IPv4 地址。``ping`` 从有线口发送 3 个探测包。第一条 ``iperf3`` 测试开发板发送，第二条加 ``-R`` 测试开发板接收。两个方向均绑定 ``eth0``，各测 5 秒。
+
+.. code-block:: bash
+
+   peer=192.168.137.99
+   ping -I eth0 -c 3 "$peer"
+   iperf3 -c "$peer" --bind-dev eth0 -t 5
+   iperf3 -c "$peer" --bind-dev eth0 -t 5 -R
+
+**预期输出**
+
+.. code-block:: text
+
+   Speed: 1000Mb/s
+   Duplex: Full
+   Link detected: yes
+   eth0    UP    192.168.137.100/24
+   3 packets transmitted, 3 received, 0% packet loss
+
+分别记录两个方向的 ``receiver`` 速率和发送端的 ``Retr`` 重传次数。样板在千兆局域网中约为 932 和 941 Mbit/s，两次重传均为 0。
+
+**结果判定**　协商为千兆全双工，取得有效 DHCP 地址，3 个包均有回复。双向吞吐按测试计划的阈值单独判定。批量验收时还应核对正式 MAC 地址及其唯一性。
+
+**异常处理**　若只协商到 100 Mb/s，请检查网线和交换机端口。若能 ping 通但吞吐测试连接失败，核对电脑上运行的服务、地址及 TCP 5201 端口。
+
+SSH 开机监听与登录
+~~~~~~~~~~~~~~~~~~~~~~
+
+**接口丝印**　U19（RJ45），CON2（调试串口）。
+
+**验证说明**　确认开发板启动后由 systemd 监听 TCP 22，并在收到连接时启动 Dropbear。测试主机与开发板应能通过有线网络互通。
+
+**操作步骤**
+
+在开发板串口执行以下命令。
+
+.. code-block:: bash
+
+   ip -br -4 address show dev eth0
+   systemctl is-enabled dropbear.socket
+   systemctl status dropbear.socket --no-pager
+
+- ``ip -br -4 address show dev eth0`` 查询本次启动取得的有线 IPv4 地址。
+- ``systemctl is-enabled dropbear.socket`` 检查开机启用状态。
+- ``systemctl status dropbear.socket --no-pager`` 查看套接字是否已监听及其端口。
+
+**电脑**　将下列地址改为开发板的实际 IPv4 地址，账户使用交付镜像提供的登录账户。``ssh`` 建立远程会话。
+
+.. code-block:: bash
+
+   ssh root@192.168.137.100
+
+**远程会话**　用 ``uname`` 核对板端内核版本，``exit`` 退出会话。正常重启开发板，再从串口查询地址并重复登录。
+
+.. code-block:: bash
+
+   uname -r
+   exit
+
+**预期输出**
+
+.. code-block:: text
+
+   enabled
+   Active: active (listening)
+   root@mesona9-by401-6:~# uname -r
+   6.12.69-amlogic
+
+**结果判定**　每次启动后套接字均自动监听，电脑可以登录并查询板端内核版本。空闲时按套接字状态判定。
+
+**异常处理**　连接超时时先检查板端地址和有线通信。连接被拒绝时查看 ``dropbear.socket`` 的监听状态。登录验证失败时核对账户和认证方式。
+
+Wi-Fi 扫描与联网
+~~~~~~~~~~~~~~~~~~~~~~
+
+**接口丝印**　U24（板载 Wi-Fi / 蓝牙模组），通过 CON2 操作。
+
+**验证说明**　验证 SDIO 枚举、驱动加载、AP 扫描、WPA2 关联、DHCP 和网关连通性。测试需准备已知 SSID、密码及网关地址的测试 AP。
+
+**操作步骤**
+
+.. code-block:: bash
+
+   systemctl status wifi wpa_supplicant --no-pager
+   ls /sys/bus/sdio/devices
+   ip link show wlan0
+   rfkill list
+   wpa_cli -i wlan0 ping
+
+- ``systemctl status wifi wpa_supplicant --no-pager`` 检查无线驱动加载服务与 supplicant 的状态。
+- ``ls /sys/bus/sdio/devices`` 列出已枚举的 SDIO 功能。
+- ``ip link show wlan0`` 检查无线网络接口是否已创建。
+- ``rfkill list`` 显示无线设备的软阻止和硬阻止状态。
+- ``wpa_cli -i wlan0 ping`` 检查 supplicant 控制接口是否响应。
+
+执行 ``scan`` 发起扫描。若 ``wlan-dev`` 显示软阻止而 ``phy0`` 未阻止，仍可先尝试扫描。扫描失败且存在软阻止时，用 ``rfkill unblock wifi`` 解除后重试。
+
+.. code-block:: bash
+
+   wpa_cli -i wlan0 scan
+
+返回 ``OK`` 后等待几秒，再用 ``scan_results`` 查看附近的热点。
+
+.. code-block:: bash
+
+   wpa_cli -i wlan0 scan_results
+
+若已连接目标热点，直接检查连接状态。需要添加网络时，先用 ``mktemp`` 创建备份文件，``cp`` 复制原配置，``echo`` 显示备份路径供记录。确认备份完成，再用 ``vi`` 编辑配置。
+
+.. code-block:: bash
+
+   backup=$(mktemp /etc/wpa_supplicant.conf.XXXXXX)
+   cp /etc/wpa_supplicant.conf "$backup"
+   echo "$backup"
+
+记录备份路径，确认上一步没有报错后再编辑原文件。
+
+.. code-block:: bash
+
+   vi /etc/wpa_supplicant.conf
+
+保留原来的 ``ctrl_interface`` 等设置。按 ``i`` 进入编辑模式，更新目标网络或在末尾添加以下内容。替换网络名和密码后，按 ``Esc``，输入 ``:wq`` 并回车保存。
+
+.. code-block:: text
+
+   network={
+       ssid="TEST_AP"
+       psk="替换为测试网络密码"
+       key_mgmt=WPA-PSK
+   }
+
+``chmod`` 限制配置文件仅属主可读写。``reconfigure`` 请求无线服务重新加载配置，返回 ``OK`` 后等待关联完成。
+
+.. code-block:: bash
+
+   chmod 600 /etc/wpa_supplicant.conf
+   wpa_cli -i wlan0 reconfigure
+
+``status`` 显示当前网络名和关联状态。两条 ``ip`` 命令分别查询无线地址和默认网关。
+
+.. code-block:: bash
+
+   wpa_cli -i wlan0 status
+   ip -br -4 address show dev wlan0
+   ip -4 route show default dev wlan0
+
+将下方地址换成 ``default via`` 后的网关地址。``ping`` 通过无线接口发送 3 个探测包。
+
+.. code-block:: bash
+
+   ping -I wlan0 -c 3 192.168.1.1
+
+若本次已备份并修改配置，完成临时验证后在原终端用 ``cp "$backup" /etc/wpa_supplicant.conf`` 恢复备份，再用 ``wpa_cli -i wlan0 reconfigure`` 重新载入。
+
+**预期输出**
+
+SDIO 设备目录出现 ``mmc2:0000:*``，控制接口返回 ``PONG``，扫描结果包含测试 AP 的 SSID。关联后可见 ``wpa_state=COMPLETED`` 和对应 SSID，接口有 IPv4 地址与网关路由，``ping`` 汇总显示 ``3 packets transmitted, 3 received, 0% packet loss``。 样板连接 5 GHz 热点后，3 次网关探测均收到回复。
+
+**结果判定**　扫描结果包含目标热点，已关联至指定 SSID，取得有效地址和网关。通过 wlan0 发出的 3 个探测包均收到回复。分别记录验证的 2.4 GHz 或 5 GHz 频段。
+
+**异常处理**　扫描不到热点时核对天线、频段和热点可见性。已关联但没有地址时，用 ``networkctl status wlan0`` 查看租约。仅在没有 DHCP 客户端管理该接口时，执行 ``udhcpc -i wlan0 -q -n`` 申请一次租约。
+
+Wi-Fi 空闲日志
+~~~~~~~~~~~~~~~~~~~~
+
+**接口丝印**　U24（W2L 无线模组），CON2（调试串口）。
+
+**验证说明**　检查无线驱动在正常日志级别下能否保持扫描功能，并验证空闲统计不会每隔约 60 秒反复出现在内核日志中。
+
+**操作步骤**
+
+先按 `Wi-Fi 扫描与联网`_ 进行扫描，在开发板上执行以下命令。观察期间让无线接口保持空闲。
+
+.. code-block:: bash
+
+   systemctl is-active wifi
+   timeout 165 dmesg -W | grep -F 'RX IDLE'
+
+- ``systemctl is-active wifi`` 确认无线初始化服务已启动。
+- ``timeout 165`` 将日志监听限制为 165 秒，到期后自动结束。
+- ``dmesg -W`` 只跟踪命令启动后新增的内核消息。
+- ``grep -F 'RX IDLE'`` 筛选含指定空闲统计文字的行。
+
+**预期输出**
+
+服务返回 ``active``，监听结束时应无匹配行。若工具报错或提前退出，重新检查观察时长。
+
+样板一次扫描发现 17 个 AP，观察期内匹配 0 条。AP 数量随环境变化。
+
+**结果判定**　扫描能发现测试 AP，且连续观察超过 160 秒无周期性 ``RX IDLE`` 输出。
+
+**异常处理**　若提前退出，确认 ``dmesg`` 支持 ``-W`` 且当前账户有读取权限。若日志重复出现，请记录时间戳、间隔与镜像版本。
+
+蓝牙启动与设备扫描
+~~~~~~~~~~~~~~~~~~~~
+
+**接口丝印**　U24（Wi-Fi / 蓝牙模组），CON2（调试串口）。
+
+**验证说明**　分别检查开机自动上电、手动启动和设备发现。准备一台地址已知、可进入配对模式的蓝牙设备。先保留开机现场，再执行启动或扫描操作。
+
+**操作步骤**
+
+刚进入系统时执行以下命令。先记录结果，避免手动启动影响自动上电的判定。
+
+.. code-block:: bash
+
+   systemctl is-enabled bluez bluetooth
+   systemctl is-active wifi bluez bluetooth
+   rfkill list bluetooth
+   hciconfig -a
+
+* ``is-enabled`` 依次查看控制器初始化服务和蓝牙守护进程的启用配置。
+* ``is-active`` 依次查看无线初始化、控制器初始化和蓝牙服务的运行状态。
+* ``rfkill`` 检查软阻止和硬阻止。``hciconfig`` 列出 HCI 控制器和运行状态，尚无控制器时可无输出。
+
+若三项均为 ``active`` 且已有 ``hci0``，直接查看控制器。若仅 ``wifi`` 为 ``active``，在本次开机期间启动蓝牙并复查。
+
+.. code-block:: bash
+
+   systemctl start bluez bluetooth
+   systemctl is-active wifi bluez bluetooth
+   hciconfig -a
+
+``start`` 初始化控制器并启动蓝牙守护进程。第二行复查三项服务，第三行确认出现 ``hci0``。
+
+.. code-block:: bash
+
+   bluetoothctl show
+
+``show`` 查看控制器是否上电。确认 ``Powered: yes`` 后，让测试设备进入可发现状态，再执行以下命令。
+
+.. code-block:: bash
+
+   bluetoothctl --timeout 10 scan on
+   bluetoothctl devices
+
+第一条命令扫描 10 秒，观察本轮目标设备的发现或更新事件。第二条命令列出已知设备，供核对目标地址。
+
+**预期输出**
+
+样板的一种开机状态如下。``bluez`` 为 ``disabled`` 时，即使 ``bluetooth`` 为 ``enabled``，控制器也可能尚未初始化。
+
+.. code-block:: text
+
+   disabled
+   enabled
+   active
+   inactive
+   inactive
+
+启动成功后三项均为 ``active``，``hci0`` 处于 ``UP RUNNING``，控制器显示 ``Powered: yes``。开始扫描时出现 ``Discovery started``，目标可发现时应有包含其地址的事件。
+
+**结果判定**　按以下三项分别记录。
+
+* **开机自动上电**　要求自启的镜像须在手动操作前已有 ``hci0``、三项服务均为 ``active`` 且 ``Powered: yes``。若手动启动后才满足，自动上电未通过。按需启动的镜像记录其启用配置。
+* **手动启动**　执行启动命令后，三项服务和控制器均正常，判定手动启动通过。
+* **设备发现**　本轮出现目标地址的发现或更新事件才通过。只有扫描启动信息或历史列表时，检查目标是否可发现。缺少可发现的测试设备时记为待测。
+
+**异常处理**　无 ``hci0`` 时，用 ``journalctl -b -u wifi -u bluez -u bluetooth --no-pager`` 查看初始化顺序和报错。若仍受软阻止，用 ``rfkill unblock bluetooth`` 解除后重试。已有控制器但未上电时，用 ``bluetoothctl power on`` 开启并复查。
+
+存储与 USB
+--------------
+
+`板载 eMMC 读写`_　·　`USB 主机口`_　·　`TF 卡读写`_　·　`J1 USB-D 自动切换`_　·　`PCIe 枚举与 NVMe 连续读取`_
+
+板载 eMMC 读写
+~~~~~~~~~~~~~~~~~~~~
+
+**接口丝印**　U2（板载 eMCP），通过 CON2 执行。
+
+**验证说明**　核对容量与挂载，使用 ``/data`` 下的临时文件验证写入、落盘及直接读回。
+
+**操作步骤**
+
+先核对磁盘容量、挂载源和剩余空间。``lsblk`` 显示分区及挂载点，``findmnt`` 确认 ``/data`` 是独立挂载点，``df`` 显示可用空间。
+
+.. code-block:: bash
+
+   lsblk -o NAME,SIZE,TYPE,FSTYPE,MOUNTPOINT
+   findmnt -M /data
+   df -h /data
+
+确认 ``/data`` 来自板载 eMMC、挂载选项包含 ``rw`` 且剩余空间超过 16 MiB。整段复制以下命令，包括首尾括号。
+
+.. code-block:: bash
+
+   (
+       set -eu
+       mountpoint -q /data
+       work=$(mktemp -d /data/emmc-test.XXXXXX)
+       trap 'rm -f "$work/input" "$work/output"; rmdir "$work"' EXIT
+       dd if=/dev/urandom of="$work/input" bs=1M count=8 conv=fsync
+       dd if="$work/input" of="$work/output" bs=1M count=8 iflag=direct
+       sha256sum "$work/input" "$work/output"
+       cmp "$work/input" "$work/output"
+   )
+   echo $?
+
+* ``set -eu`` 让括号内的操作在命令报错或变量未定义时停止。``mountpoint`` 再次检查挂载点。``mktemp`` 创建独立测试目录。
+* ``trap`` 在退出时执行清理。``rm`` 删除本次测试文件，``rmdir`` 删除空目录。
+* 第一条 ``dd`` 写入 8 MiB 随机数据并同步到存储。第二条 ``dd`` 绕过页缓存读回数据，另存为对照文件。
+* ``sha256sum`` 计算两个文件的摘要。``cmp`` 逐字节比较内容。``echo $?`` 显示整段测试的退出码。
+
+**预期输出**
+
+64 GB 样板在 ``lsblk`` 中显示约 ``58.2G``，``/data`` 的源为 ``/dev/data``。两次 ``dd`` 各处理 ``8388608`` 字节，两行 SHA-256 一致，``cmp`` 成功时无输出，最后显示 ``0``。
+
+**结果判定**　挂载源和容量与板卡配置相符，两次传输完整，两个摘要一致且退出码为 0。
+
+**异常处理**　挂载点不存在或只读时停止写入。若 ``dd`` 报错，先核对空间和挂载选项，再查看内核日志中的 ``mmc`` 或 ``I/O error``。
+
+USB 主机口
+~~~~~~~~~~~~~~
+
+**接口丝印**　J1（白色双层 USB 2.0 Type-A），J2（蓝色双层 USB 3.0 Type-A）。按 J1 上层、J1 下层、J2 上层、J2 下层分别记录。
+
+**验证说明**　逐口验证外设枚举、USB 速率和数据传输。用已知正常的 USB 2.0 或 USB 3.0 设备，存储测试可使用可写 U 盘。
+
+**操作步骤**
+
+一次连接一个外设，插入前后各执行第一组命令。在 J2 使用支持 SuperSpeed 的设备，以检查 USB 3.0 链路。
+
+.. code-block:: bash
+
+   lsusb -t
+   lsblk -o NAME,SIZE,TYPE,FSTYPE,MOUNTPOINT
+   dmesg | tail -60
+
+- ``lsusb -t`` 显示 USB 拓扑、设备所在端口及实际协商速率。
+- ``lsblk -o NAME,SIZE,TYPE,FSTYPE,MOUNTPOINT`` 显示 U 盘新增的磁盘、分区和挂载点。
+- ``dmesg`` 读取内核日志，管道中的 ``tail -60`` 保留最近 60 行供查看枚举记录。
+
+确认测试 U 盘的挂载点后，按 `TF 卡读写`_ 验证临时文件写入和读回。用只读测试介质时，可执行 ``sha256sum 文件路径`` 计算预置文件的 SHA-256 并与已知值比较。先卸载测试分区再拔盘。若文件测试已完成最后一次卸载，可直接拔盘。
+
+**预期输出**
+
+插入后 ``lsusb -t`` 应增加对应设备。使用高速 USB 2.0 设备时可见 ``480M``，使用匹配的 USB 3.0 设备接 J2 时可见 ``5000M``。存储设备还应出现新增块设备和文件读写结果。
+
+**结果判定**　逐口记录枚举、协商速率和读写结果。使用匹配的高速设备时，J1 应达到 480M，J2 应达到 5000M。读回数据一致且无新增 I/O 错误时，记录对应项目通过。只读介质仅能验证读取。
+
+**异常处理**　请查看 ``Mass Storage`` 设备行末尾的速率。若 J2 仅显示 ``480M``，用同一只已确认支持 SuperSpeed 的 U 盘交叉换口，再换已知正常的介质复测，记录具体插口和日志。
+
+.. _a311y3-removable-storage-test:
+
+TF 卡读写
+~~~~~~~~~~~~
+
+**接口丝印**　J6（TF 卡座）。以下文件读写步骤也用于 USB 存储测试。
+
+**验证说明**　验证插卡检测、文件系统挂载、临时文件写入和重新挂载后的读回。准备有可写分区和足够空间的测试介质。
+
+**操作步骤**
+
+插入前后各执行一次 ``lsblk``，按新增设备、容量和 ``FSTYPE`` 确认介质。``findmnt`` 查询 ``/mnt`` 是否已挂载，``ls`` 查看目录内容。
+
+.. code-block:: bash
+
+   lsblk -o NAME,SIZE,TYPE,FSTYPE,MOUNTPOINT
+   findmnt -M /mnt
+   ls -A /mnt
+
+* 若文件系统位于整卡，使用 ``/dev/mmcblk1``。若位于分区，使用对应分区，如 ``/dev/mmcblk1p1``。验证 U 盘时换成实际分区，如 ``/dev/sda1``。
+* 用 ``dmesg | grep -F 'Volume was not properly unmounted'`` 筛选未正常卸载的记录。若涉及待测介质，先备份并在卸载状态下检查文件系统，确认正常后再写入。
+* 若已自动挂载，执行 ``umount /run/media/mmcblk1`` 卸载测试介质，路径换成实际挂载点。确认 ``/mnt`` 目录存在、为空且未挂载。排除板载 ``/dev/mmcblk0`` 及其分区。
+
+修改下方 ``partition`` 后整段执行，包括首尾括号。
+
+.. code-block:: bash
+
+   (
+       set -e
+       partition=/dev/mmcblk1p1
+       mount "$partition" /mnt
+       sample=$(mktemp /mnt/myzr-storage-test.XXXXXX)
+       printf '%s\n' 'MYZR-A311Y3-PI storage test' > "$sample"
+       sha256sum "$sample"
+       umount /mnt
+       mount "$partition" /mnt
+       sha256sum "$sample"
+       rm "$sample"
+       umount /mnt
+   )
+
+* ``set -e`` 让括号内的命令在出错时停止。``partition`` 保存测试分区。第一次 ``mount`` 将其挂载到 ``/mnt``。
+* ``mktemp`` 在介质上创建临时文件。``printf`` 写入固定文本。第一次 ``sha256sum`` 计算写入后的摘要。
+* 第一次 ``umount`` 卸载介质。第二次 ``mount`` 重新挂载。再次执行 ``sha256sum`` 读取文件并计算摘要。
+* ``rm`` 删除本次临时文件。最后一次 ``umount`` 卸载介质，成功后可拔出。
+
+**预期输出**
+
+插卡后应出现新的 ``mmcblk`` 设备，有分区表时还应显示对应分区，两次 ``sha256sum`` 输出相同的 64 位十六进制摘要。成功的挂载、卸载和删除通常无输出。 例如，7.5 GiB 整卡 VFAT 可显示为 ``/dev/mmcblk1``，带分区的 59.5 GiB exFAT 卡可显示为 ``/dev/mmcblk1p1``，自动挂载于 ``/run/media/mmcblk1p1``。
+
+**结果判定**　插入后识别到正确的介质和文件系统，写入及重新挂载成功，两次摘要一致，最终可正常卸载。
+
+**异常处理**　若挂载失败，请复查 ``FSTYPE`` 所在行和实际挂载点。中途报错时用 ``findmnt -M /mnt`` 检查当前介质，清理本次临时文件并成功卸载后再拔出。
+
+J1 USB-D 自动切换
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**接口丝印**　J1 下层 USB-D，CON2 调试串口。
+
+**验证说明**　使用支持 USB-D 自动切换的镜像、配套 USB 下载线和无外部供电的 U 盘，检查连接电脑、插入 U 盘和拔盘后的角色变化。
+
+**操作步骤**
+
+从 ``CON2`` 登录 Linux。先让 J1 下层空载，再接入 U 盘。每次状态稳定后执行以下命令。
+
+.. code-block:: bash
+
+   cat /sys/kernel/debug/usb/f3f00000.dwc3d/mode
+   lsusb -t
+   lsblk -o NAME,SIZE,FSTYPE,MOUNTPOINT
+
+``cat`` 显示控制器角色。``lsusb`` 查看 U 盘是否枚举。``lsblk`` 确认新增分区和挂载点。
+
+完成 `TF 卡读写`_ 中的文件测试并卸载 U 盘后拔盘。重复上述检查，确认已回到 ``device``。再用配套下载线将 J1 下层连接电脑，保持 Linux 运行。
+
+.. code-block:: bash
+
+   cat /sys/kernel/debug/usb/f3f00000.dwc3d/mode
+   cat /sys/class/udc/f3f00000.dwc3d/state
+
+第一条 ``cat`` 复查当前角色，第二条读取 USB 设备控制器的连接状态。
+
+**预期输出**
+
+空载为 ``device``。插盘后为 ``host``，出现存储设备。拔盘后设备消失并恢复 ``device``。连接电脑且镜像启用了 USB Gadget 时，控制器状态为 ``configured``。
+
+**结果判定**　插盘后能识别和读写，卸载拔盘后恢复设备模式，连接电脑后能正常枚举，且保持连接期间没有反复切换。
+
+**异常处理**　若缺少 ``mode`` 节点，请检查镜像是否支持自动切换及 debugfs。若空载仍显示 ``host``，先断开外设并核对端口和镜像，待恢复 ``device`` 后再接电脑。
+
+PCIe 枚举与 NVMe 连续读取
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**接口丝印**　J3（16 针 PCIe x1 FFC），CON2（调试串口）。
+
+**验证说明**　使用 RevA 配套转接板和已知正常的 NVMe SSD，检查链路协商、块设备、连续读取和长时间运行状态。本例的 J3 链路上限为 Gen2 x1。系统进入用户会话阶段后，服务延时约 5 秒加载 PCIe 驱动。
+
+**操作步骤**
+
+断电安装转接板和 SSD，核对 FFC 方向后上电。等待服务执行完毕。按枚举结果替换示例中的端点地址、盘符和控制器编号。
+
+.. code-block:: bash
+
+   systemctl status myzr-j3-pcie.service --no-pager
+   lspci -nn
+
+若只出现 ``00:00.0 PCI bridge``，用 ``dmesg | grep -iE 'pcie|nvme'`` 核对链路。如果先出现 ``Link up``，随后出现 ``Phy link never came up``，仍需以 ``lspci`` 中的 NVMe 端点和实际块设备为准。未接 SSD 时记为待测。已接 SSD 却未枚举时，关机断电检查排线和供电。
+
+核对 NVMe 端点地址后，再查询实际链路、控制器和磁盘。
+
+.. code-block:: bash
+
+   lspci -s 01:00.0 -vv
+   cat /sys/bus/pci/devices/0000:01:00.0/current_link_speed
+   cat /sys/bus/pci/devices/0000:01:00.0/current_link_width
+   cat /sys/class/nvme/nvme0/state
+   lsblk -o NAME,SIZE,FSTYPE,MOUNTPOINT
+
+``systemctl`` 查看延时加载服务的执行结果。两条 ``lspci`` 分别列出端点及其 ID、查询指定端点的 ``LnkSta``。三条 ``cat`` 依次读取速率、通道数及控制器状态。``lsblk`` 核对盘符、容量和挂载点。
+
+确认测试盘可读容量至少为 64 GiB。在读取前后、长时间运行后和休眠恢复后，均执行以下日志检查，并复查控制器状态和挂载点。记录内核时间戳以区分各阶段新增的错误。
+
+.. code-block:: bash
+
+   dmesg | grep -Ei -e 'nvme.*(timeout|controller is down|reset failure)' \
+       -e 'I/O error|shut down|nvme_suspend|AER:.*error' \
+       -e 'DMC0 SEC (READ|WRITE) CHECK ERROR'
+
+- ``dmesg`` 读取本次启动以来的内核日志。
+- ``grep -Ei`` 筛选 NVMe 超时、掉盘、复位失败、文件系统关闭、挂起异常和总线错误。
+
+执行四轮只读测试，数据送往 ``/dev/null``。长时间验证时保留串口日志，超过此前约 91 分钟的掉盘时间点后再执行一次读取和状态检查。
+
+.. code-block:: bash
+
+   for offset in 0 4096 8192 12288; do
+       dd if=/dev/nvme0n1 of=/dev/null bs=4M count=4096 skip="$offset" iflag=direct || break
+   done
+
+- ``for`` 将每轮起点依次设为距盘首 0、16、32、48 GiB 处。
+- ``dd`` 每轮以 4 MiB 为单位直接读取 4,096 块，共 16 GiB，绕过页缓存。
+- ``break`` 在读取报错时终止循环，保留本轮故障现场。
+
+**预期输出**
+
+样板的端点、链路、控制器状态及磁盘信息如下。每轮完整读取应报告 ``17179869184 bytes``。
+
+.. code-block:: text
+
+   01:00.0 Non-Volatile memory controller [0108]: Device [1e4b:1202]
+   5.0 GT/s PCIe
+   1
+   live
+   nvme0n1     238.5G
+   nvme0n1p1   ...     ext4   /run/media/nvme0n1p1
+
+样板四轮依次为 393、408、412、404 MB/s，供同配置复测参考。
+
+**结果判定**　使用支持 Gen2 或更高速率的测试盘时，链路应为 5.0 GT/s、x1。四轮各读满 16 GiB 且无新增错误时，连续读取通过。长时间运行期间应持续在线，分区保持可访问，休眠恢复后仍能完整读取。连续读取、长时间在线和休眠恢复分别记录。
+
+**异常处理**　若出现 ``controller is down``、``reset failure: -19`` 或 ``nvme_suspend returns -16``，停止读写，保存串口日志。关机断电后检查转接板供电和排线，重新上电后确认控制器为 ``live`` 再复测。
+
+音频与显示
+----------
+
+`PDM 麦克风`_　·　`HDMI 输出`_　·　`MIPI DSI 单屏与 HDMI 双屏`_　·　`WS7C 触摸与双屏定位`_
+
+PDM 麦克风
+~~~~~~~~~~~~~~
+
+**接口丝印**　U34、U35（板载 PDM 数字麦克风）。
+
+**验证说明**　分别向两颗麦克风附近输入可辨识的声音，验证双通道采集。准备可查看 WAV 文件波形的设备。
+
+**操作步骤**
+
+用 ``arecord -l`` 查找 PDM 采集端点。样板为声卡 0、设备 3，若不同请替换 ``hw:0,3``。
+
+.. code-block:: bash
+
+   arecord -l
+
+用 ``mktemp`` 创建临时录音文件。第二条命令以 48 kHz、16 位、双声道录制 2 秒 WAV。录音时依次在 U34、U35 附近发声。``echo`` 显示文件路径，供传到电脑检查两路波形。
+
+.. code-block:: bash
+
+   wav=$(mktemp /tmp/myzr-pdm.XXXXXX)
+   arecord -D hw:0,3 -t wav -f S16_LE -r 48000 -c 2 -d 2 "$wav"
+   echo "$wav"
+
+按 :doc:`L61269-UM.用户手册` 的文件传输步骤保存录音。完成波形检查和 HDMI 回放后，用 ``rm -- "$wav"`` 删除本次临时录音。
+
+**预期输出**
+
+列表包含 PDM 采集端点。录制日志显示 ``48000 Hz``、``Stereo`` 并产生 WAV 文件。输出应包含约 96,000 帧，两路波形应能看到测试声音引起的变化。
+
+样板已记录 96,000 帧且两路样本均有变化，声道映射可用分别发声的方法确认。
+
+**结果判定**　音频格式、时长符合设定，两路通道均能采到测试声，判定通过。
+
+**异常处理**　若录音失败，核对设备号及是否被其他应用占用。若只有一路波形变化，分别靠近两颗麦克风发声，核对声道与位置。
+
+HDMI 输出
+~~~~~~~~~~~~~~
+
+**接口丝印**　J4（Micro HDMI 输出），使用匹配的视频线连接带扬声器的显示器。
+
+**验证说明**　检查热插拔检测、模式枚举、画面和 HDMI 音频输出。
+
+**操作步骤**
+
+先按 :ref:`a311y3-um-display` 选择 ``hdmi``、``dsi0-hdmi`` 或 ``dsi1-hdmi``。DSI 单屏模式会关闭 HDMI。打开显示器并选择对应输入源。在接入、拔下和重新接入 HDMI 线后分别检查连接器状态和可用模式。
+
+.. code-block:: bash
+
+   modetest -c
+   cat /sys/class/drm/card*-HDMI-*/status
+   cat /sys/class/drm/card*-HDMI-*/modes
+
+- ``modetest -c`` 列出 DRM 连接器和各连接器的模式信息。
+- ``cat /sys/class/drm/card*-HDMI-*/status`` 读取 HDMI 输出端的连接状态。
+- ``cat /sys/class/drm/card*-HDMI-*/modes`` 显示该连接器公开的显示模式。
+
+确认画面稳定，调低显示器音量。用 ``aplay -l`` 找到 TDM-B 播放设备，``amixer`` 查询 HDMI 音源。按实际编号替换下方声卡和设备号。
+
+.. code-block:: bash
+
+   aplay -l
+   amixer -c 0 sget 'HDMITX Audio Source Select'
+
+在同一终端用 ``aplay`` 播放上一项保存的 WAV 录音。若单独测试，将 ``"$wav"`` 换成已知正常的双声道 WAV 文件路径。
+
+.. code-block:: bash
+
+   aplay -D hw:0,1 "$wav"
+
+**预期输出**
+
+连接后状态应为 ``connected``，模式列表应包含显示器和本次测试共同支持的分辨率。拔线后对应接口应显示 ``disconnected``。重新连接后画面恢复，并能听到测试声音。 样板 HDMI 显示器的工作模式为 1920 × 1080、60 Hz。
+
+**结果判定**　插拔后连接状态正确变化，目标模式下画面连续稳定，显示项目通过。显示器能清晰播放对应声音，音频项目通过。缺少音频接收设备时单独记录音频待测。
+
+**异常处理**　若显示 ``disconnected``，检查线缆及显示器输入源。有图无声时检查静音、播放设备号和音源选择。样板 TDM-B 对应 ``hw:0,1``，音源为 ``Tdm_B``。
+
+MIPI DSI 单屏与 HDMI 双屏
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**接口丝印**　U29（MIPI-A / LCD0）、U30（MIPI-B / LCD1）任选其一，双屏时另接 J4（Micro HDMI）。
+
+**验证说明**　用微雪 7-DSI-TOUCH-C（WS7C）检查面板上电、1024 × 600、60 Hz 桌面和 GPU 渲染。双屏项目另备支持 1080p60 的 HDMI 显示器。每种接线单独记录结果。
+
+**操作步骤**
+
+关机断电后接好屏幕。上电时在串口按键中断 U-Boot 倒计时，用 ``printenv display_mode`` 记录原值。按下表选择本轮模式。默认的 ``hdmi`` 仅启用 J4。
+
+.. list-table:: WS7C 模式与检查项
+   :header-rows: 1
+   :class: svm-table
+
+   * - ``display_mode``
+     - 接口
+     - Linux 屏幕节点
+     - Weston 输出
+   * - ``dsi0``
+     - U29
+     - ``lcd0``、MIPI-A
+     - DSI-1
+   * - ``dsi0-hdmi``
+     - U29、J4
+     - ``lcd0``、MIPI-A、HDMI
+     - DSI-1、HDMI-A-1
+   * - ``dsi1``
+     - U30
+     - ``lcd1``、MIPI-B
+     - DSI-1
+   * - ``dsi1-hdmi``
+     - U30、J4
+     - ``lcd1``、MIPI-B、HDMI
+     - DSI-1、HDMI-A-1
+
+模式符合接线时，在 **U-Boot** 输入 ``boot`` 继续启动。需要更改时，按下例设置 U29 双屏，其他模式请替换第一行末尾的值。
+
+.. code-block:: text
+
+   setenv display_mode dsi0-hdmi
+   saveenv
+   reset
+
+``setenv`` 设置输出组合。``saveenv`` 保存环境，成功后用 ``reset`` 重启。进入 **Linux** 后检查实际启用的接口。
+
+.. code-block:: bash
+
+   tr ' ' '\n' < /proc/cmdline | grep -E '^(lcd[01]|connector[01]_type|outputmode2?)='
+   grep -H . /sys/class/aml_lcd/lcd*/power_on
+   grep -H . /sys/class/drm/card*-*/status
+   systemctl is-active system-config weston
+   grep -E 'preferred, current|enabled with head' /var/log/weston.log
+
+* ``tr`` 将内核参数分行，``grep`` 提取屏型、接口和输出模式。
+* 第二行检查 LCD 供电。第三行检查待测 MIPI 和 HDMI 连接器，忽略 ``Writeback`` 行。
+* ``systemctl`` 依次检查系统配置和桌面服务。最后一行查看 Weston 启用的输出和当前分辨率。
+
+两项服务均为 ``active`` 后，在同一终端执行以下命令。
+
+.. code-block:: bash
+
+   export XDG_RUNTIME_DIR=/run
+   export WAYLAND_DISPLAY=wayland-0
+   weston-simple-egl
+
+两条 ``export`` 分别指定运行目录和 Wayland 套接字名。``weston-simple-egl`` 显示旋转三角形。观察至少 5 秒，双屏时把窗口移到两块屏幕分别检查，按 ``Ctrl+C`` 退出。保持接线，用 ``systemctl reboot`` 正常重启后复查显示。完成触摸等关联项目后，按原值恢复显示模式。
+
+**预期输出**
+
+U29 单屏的关键字段如下。帧数和帧率会随负载变化。
+
+.. code-block:: text
+
+   lcd0=0x3c000083,,ws7c
+   connector0_type=MIPI-A
+   outputmode=1024x600p60hz
+   /sys/class/aml_lcd/lcd0/power_on:lcd power state: 1
+   /sys/class/drm/card0-MIPI-A/status:connected
+   active
+   active
+   1024x600@60.0, preferred, current, ...
+   Output 'DSI-1' enabled with head(s) DSI-1
+   304 frames in 5 seconds: 60.799999 fps
+
+U30 对应 ``lcd1`` 和 ``MIPI-B``。DSI 单屏模式下 HDMI 节点可缺省。双屏时启动参数还应包含 ``connector1_type=HDMI-A-B``，接入的 J4 为 ``connected``，Weston 同时启用 ``HDMI-A-1``。本例 HDMI 目标模式为 ``1920x1080@60.0``。
+
+**结果判定**　屏幕与模式匹配，画面稳定，三角形连续旋转，重启后画面恢复。双屏时两屏同时出图且能独立刷新。按实际接屏的接口、模式和画面分别判定，只有日志时将画面记为待测。
+
+**异常处理**　若输出与接线不符，检查 ``display_mode`` 和启动参数。若有节点但黑屏，断电检查排线方向、电源和屏型。用 ``journalctl -b -u system-config -u weston --no-pager`` 检查上电和桌面日志。若程序无法连接桌面，在同一终端重新设置两个环境变量。
+
+.. _a311y3-svm-touch:
+
+WS7C 触摸与双屏定位
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**接口丝印**　U29 或 U30（WS7C，GT911 触摸控制器），双屏时另接 J4。
+
+**验证说明**　验证触摸驱动、单指定位、滑动、双指独立上报和双屏触摸位置。按 `MIPI DSI 单屏与 HDMI 双屏`_ 的步骤启用待测模式。准备可响应触摸的桌面窗口。
+
+**操作步骤**
+
+.. code-block:: bash
+
+   ls -l /sys/bus/i2c/devices/*-005d/driver
+   grep -H . /sys/class/input/event*/device/name | grep goodix
+   grep -E 'goodix-ts-mipi|DSI-1 by udev' /var/log/weston.log
+
+``ls`` 检查驱动绑定，第二行按名称查找触摸事件编号，最后一行核对 Weston 的输入设备和屏幕映射。U29 对应 ``4-005d``，U30 对应 ``8-005d``。
+
+将下方 ``event6`` 换成上一步找到的设备。整段执行，依次轻触四角和中心，再单指滑动。最后同时放下两指，分别移动，先后抬起。按 ``Ctrl+C`` 停止。
+
+.. code-block:: bash
+
+   python3 -u - /dev/input/event6 <<'PY'
+   import struct
+   import sys
+
+   event = struct.Struct('llHHi')
+   fields = {53: 'x', 54: 'y', 57: 'id'}
+   slot = 0
+   try:
+       with open(sys.argv[1], 'rb', buffering=0) as device:
+           while True:
+               _, _, kind, code, value = event.unpack(device.read(event.size))
+               if kind == 3 and code == 47:
+                   slot = value
+               elif kind == 3 and code in fields:
+                   print('slot', slot, fields[code], value)
+   except KeyboardInterrupt:
+       pass
+   PY
+
+``python3`` 逐条读取指定输入节点。``slot`` 区分同时上报的触点，``id`` 标记一次接触，``x``、``y`` 表示坐标。移动时只打印发生变化的字段。双屏时另在 DSI 屏上点击和拖动窗口，观察实际响应位置。
+
+**预期输出**
+
+驱动链接指向 ``goodix-ts``。以下为 U29 的输入设备和 Weston 映射示例。
+
+.. code-block:: text
+
+   /sys/class/input/event6/device/name:goodix-ts-mipi
+   associating input device event6 with output DSI-1 (DSI-1 by udev)
+
+本例横坐标范围为 0 至 1023，纵坐标范围为 0 至 599。按下时出现非负 ``id``，滑动时坐标连续变化，抬起时对应触点出现 ``id -1``。两指同时按下时应看到两个不同的 ``slot`` 均有有效触点。
+
+**结果判定**　四角和中心与触摸位置对应，滑动连续，双指可分别移动和释放。双屏时触摸只控制 DSI 屏对应位置。分别记录 U29、U30 的实测结果。五指功能需同时观察到五个有效触点后单独判定。
+
+**异常处理**　无输入节点时，先检查面板上电和排线。用 ``dmesg | grep -i goodix`` 查看芯片识别记录，``No hardware irq, use hrtimer`` 表示驱动采用定时轮询。若旧版本升级后有画面但无触摸，确认新版 U-Boot 支持触摸且保留了旧的显示脚本时，可在 **U-Boot** 用 ``env default by401_display`` 恢复该脚本的默认值，执行 ``saveenv`` 保存，再用 ``reset`` 重启复测。
+
+摄像头与图像处理
+----------------
+
+`MIPI CSI 摄像头预览`_　·　`双摄并发取流与 OV5640 重复启停`_　·　`USB 摄像头取流`_　·　`多媒体与推理插件`_　·　`H.264 和 H.265 编解码`_　·　`NPU 图像分类`_
+
+MIPI CSI 摄像头预览
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**接口丝印**　U27（CSI C，IMX462），U28（CSI A，OV5640），J4 或已启用的 DSI 屏（预览显示器）。
+
+**验证说明**　核对传感器绑定、采集节点、像素格式并逐路预览。IMX462 使用 IMX290 兼容驱动，OV5640 通过 IPP 输出 YUV。U28 样板读取的芯片 ID 为 ``0x5640``，OV5647 需另行适配和验证。
+
+**操作步骤**
+
+断电接好模组和屏幕。启动后先检查驱动链接与采集节点。镜像提供媒体拓扑时，可用 ``media-ctl -d /dev/media0 -p`` 查看实体和链路，设备路径按实际媒体节点替换。设备号可能随硬件组合变化，应根据设备名称、分辨率和格式选择实际节点。
+
+.. code-block:: bash
+
+   ls -l /sys/bus/i2c/devices/8-001a/driver /sys/bus/i2c/devices/4-003c/driver
+   systemctl status isp weston --no-pager
+   v4l2-ctl --list-devices
+
+确认设备名称后再将两路节点替换为实际值，读取输出格式。
+
+.. code-block:: bash
+
+   v4l2-ctl -d /dev/video74 --get-fmt-video
+   v4l2-ctl -d /dev/video68 --get-fmt-video
+
+- ``ls -l`` 查看 I²C-8 地址 0x1a 和 I²C-4 地址 0x3c 的驱动绑定链接。
+- ``systemctl status isp weston --no-pager`` 检查 ISP 初始化和显示服务状态。
+- ``v4l2-ctl --list-devices`` 将 V4L2 设备名称与节点对应起来。
+- ``v4l2-ctl -d /dev/video74 --get-fmt-video`` 查询 IMX462 的 ISP 输出格式。
+- ``v4l2-ctl -d /dev/video68 --get-fmt-video`` 查询 OV5640 的直出格式。
+
+若驱动链接或采集节点缺失，先核对模组、排线和镜像。只有 I²C 设备名时仍需确认传感器已绑定。节点就绪后，依次运行两条预览管线，分别遮挡对应镜头验证画面来源。每次按 Ctrl+C 退出再启动下一路。
+
+.. code-block:: bash
+
+   export XDG_RUNTIME_DIR=/run
+   export WAYLAND_DISPLAY=wayland-0
+   gst-launch-1.0 v4l2src device=/dev/video74 io-mode=mmap \
+       ! 'video/x-raw,format=NV12,width=1920,height=1080' \
+       ! waylandsink sync=false fullscreen=true
+
+按 ``Ctrl+C`` 退出 U27 预览，等待返回命令行，再预览 U28。完成后再次按 ``Ctrl+C`` 退出。
+
+.. code-block:: bash
+
+   gst-launch-1.0 v4l2src device=/dev/video68 io-mode=mmap \
+       ! 'video/x-raw,format=UYVY,width=1920,height=1080' \
+       ! videoconvert ! 'video/x-raw,format=NV12' \
+       ! waylandsink sync=false fullscreen=true
+
+- ``export XDG_RUNTIME_DIR=/run`` 指定本镜像的 Wayland 运行目录。
+- ``export WAYLAND_DISPLAY=wayland-0`` 选择 Weston 提供的显示套接字。
+- 第一条 ``gst-launch-1.0`` 以 MMAP 方式采集 IMX462 的 NV12 帧并全屏显示。
+- 第二条 ``gst-launch-1.0`` 将 OV5640 的 UYVY 帧转换成 NV12 后全屏显示。
+
+确认两路单独预览均正常后，在同一终端运行左右拼屏测试。两路各取 240 帧，先后遮挡 U27 和 U28，观察左右画面的变化。
+
+.. code-block:: bash
+
+   gst-launch-1.0 -e compositor name=mix background=black \
+       sink_0::xpos=0 sink_1::xpos=960 sink_0::ypos=270 sink_1::ypos=270 \
+       ! 'video/x-raw,format=NV12,width=1920,height=1080,framerate=30/1' \
+       ! waylandsink sync=false fullscreen=true \
+       v4l2src device=/dev/video74 io-mode=mmap num-buffers=240 \
+       ! 'video/x-raw,format=NV12,width=1920,height=1080' \
+       ! videoscale ! 'video/x-raw,width=960,height=540' ! queue ! mix.sink_0 \
+       v4l2src device=/dev/video68 io-mode=mmap num-buffers=240 \
+       ! 'video/x-raw,format=UYVY,width=1920,height=1080' \
+       ! videoscale ! 'video/x-raw,width=960,height=540' \
+       ! videoconvert ! 'video/x-raw,format=NV12' ! queue ! mix.sink_1
+   echo $?
+
+- ``gst-launch-1.0 -e`` 将两路画面各缩放到 960×540，通过 ``compositor`` 将 IMX462 放在左侧、OV5640 放在右侧，在 1920×1080 屏幕上居中显示。
+- ``echo $?`` 显示拼屏管线的退出码。
+
+**预期输出**
+
+.. code-block:: text
+
+   /dev/video74   1920/1080   NV12
+   /dev/video68   1920/1080   UYVY
+
+预览时屏幕应显示对应摄像头的实时画面。拼屏管线结束时输出 ``Got EOS from element "pipeline0"``，退出码为 ``0``，屏幕返回 Weston 桌面。
+
+**结果判定**　逐路预览时画面与被遮挡的镜头对应，拼屏时左侧为 U27、右侧为 U28。两路画面持续更新，拼屏任务正常结束。画质标定、夜视和 IR-CUT 切换另行验证。
+
+**异常处理**　若仅出现 I²C 设备名、没有 ``driver`` 链接，请先断电检查模组与排线。若出现 ``not-negotiated``，核对所选节点、格式和分辨率。若单路正常、拼屏失败，先关闭占用摄像头的程序。
+
+双摄并发取流与 OV5640 重复启停
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**接口丝印**　U27（IMX462）和 U28（OV5640）。
+
+**验证说明**　检查两路同时采集时的帧数、速率和停止状态，并复测 OV5640 从空闲到取流的稳定性。先按上一节核对两个节点和格式，再退出预览程序，释放采集设备。
+
+**操作步骤**
+
+在开发板上完整复制以下命令，包含末行 ``PY``。脚本使用本镜像的 Python 3 和 ``v4l2-ctl``，先进行并发测试，两路通过后再测试 OV5640 重复启停。先将脚本中的两处 ``/dev/video68`` 和一处 ``/dev/video74`` 换成实测节点。测试期间关闭其他使用摄像头的应用。
+
+.. code-block:: bash
+
+   python3 - <<'PY'
+   import subprocess
+   import time
+
+   def capture(node, count, limit, grace):
+       command = ["timeout", "-k", str(grace), str(limit),
+                  "v4l2-ctl", "-d", node, "--stream-mmap=4",
+                  f"--stream-count={count}", "--stream-to=/dev/null"]
+       return subprocess.Popen(command, stdout=subprocess.PIPE,
+                               stderr=subprocess.STDOUT)
+
+   def check(label, process, expected):
+       log = process.communicate()[0]
+       frames = log.count(b"<")
+       print(label, "rc=", process.returncode, "frames=", frames)
+       if process.returncode or frames != expected:
+           print(log[-500:].decode(errors="replace"))
+           return False
+       if expected == 1200:
+           print(log.replace(b"<", b"").decode(errors="replace").strip()[-80:])
+       return True
+
+   ov = capture("/dev/video68", 1200, 52, 3)
+   imx = capture("/dev/video74", 1200, 52, 3)
+   ov_ok = check("OV5640", ov, 1200)
+   imx_ok = check("IMX462", imx, 1200)
+   if not (ov_ok and imx_ok):
+       raise SystemExit("并发取流失败")
+
+   for i in range(100):
+       test = capture("/dev/video68", 4, 1, 1)
+       if not check(f"OV5640 round {i+1}", test, 4):
+           raise SystemExit("重复启停失败")
+       time.sleep(0.01 * (i % 11))
+   print("PASS 100")
+   PY
+
+- ``python3 -`` 从标准输入读取并执行两个 ``PY`` 标记之间的采集脚本。
+- ``timeout -k`` 限制每次采集时长，并发时限为 52 秒，超时后再留 3 秒退出，重复启停时两者各为 1 秒。
+- ``v4l2-ctl`` 用四个 MMAP 缓冲区采集指定帧数并丢弃图像数据，保留进度和诊断信息。
+- 前两次 ``capture`` 分别启动 OV5640 和 IMX462 后台采集，两个进程同时运行。
+- ``check`` 按本镜像工具每帧输出一个 ``<`` 的格式统计帧数，同时核对退出码并显示并发帧率。
+- ``for`` 循环将 OV5640 重新打开 100 次，每次采集 4 帧，遇到异常即报告轮次并退出。
+- ``time.sleep`` 在两轮之间插入 0 至 100 ms 的变化间隔。
+
+**预期输出**
+
+.. code-block:: text
+
+   OV5640 rc= 0 frames= 1200
+   ... 30.00 fps
+   IMX462 rc= 0 frames= 1200
+   ... 29.92 fps
+   OV5640 round 1 rc= 0 frames= 4
+   ...
+   OV5640 round 100 rc= 0 frames= 4
+   PASS 100
+
+样板并发记录约为 30.00 fps 和 29.92 fps，重复启停 100 次全部通过。
+
+**结果判定**　两路各采满 1,200 帧，帧率接近 30 fps，均正常退出。OV5640 连续 100 次启停无超时。
+
+**异常处理**　若报超时或帧数不足，先按 `MIPI CSI 摄像头预览`_ 核对节点，再单路复测。若工具的进度输出格式与示例不同，请核对原始日志，改用该工具支持的帧计数方式。
+
+USB 摄像头取流
+~~~~~~~~~~~~~~~~~~
+
+**接口丝印**　J1 或 J2 中的待测主机口。记录插口位置、摄像头型号及协商速率。
+
+**验证说明**　使用支持 UVC 的 USB 摄像头验证视频采集。本例使用 MJPG、1920 × 1080、30 fps。
+
+**操作步骤**
+
+接入摄像头。``lsusb`` 查看链路速率。第一条 ``v4l2-ctl`` 根据设备名查找采集节点，第二条查询所选节点支持的格式和帧率。将 ``/dev/videoN`` 换成实际采集节点。
+
+.. code-block:: bash
+
+   lsusb -t
+   v4l2-ctl --list-devices
+
+.. code-block:: bash
+
+   v4l2-ctl -d /dev/videoN --list-formats-ext
+
+确认支持示例参数后执行。``v4l2-ctl`` 设置分辨率、格式和帧率，采集 150 帧送往空设备。``timeout`` 将等待时间限制为 15 秒。``echo $?`` 显示退出码。
+
+.. code-block:: bash
+
+   timeout 15 v4l2-ctl -d /dev/videoN \
+       --set-fmt-video=width=1920,height=1080,pixelformat=MJPG \
+       --set-parm=30 --stream-mmap --stream-count=150 --stream-to=/dev/null
+   echo $?
+
+**预期输出**
+
+终端显示连续采集进度。以 30 fps 采集 150 帧约需 5 秒，结束后显示 ``0``。
+
+**结果判定**　在选定的采集模式下完成 150 帧取流，退出码为 0，期间没有断连、超时或 I/O 错误。记录实际模式和端口。
+
+**异常处理**　若只有元数据节点或无法设置格式，重新确认采集节点及支持的模式。若超时，检查 USB 协商速率、线缆和其他应用是否占用摄像头。
+
+多媒体与推理插件
+~~~~~~~~~~~~~~~~
+
+**接口丝印**　通过 CON2 执行。实际音视频输出测试使用 J4 或已启用的 DSI 接口。
+
+**验证说明**　检查 GStreamer 音频管线、解码器和推理插件能否加载，并确认 Weston 服务状态。
+
+**操作步骤**
+
+用 ``gst-launch-1.0`` 生成 16 个音频缓冲区，经过格式转换后送到空输出端。
+
+.. code-block:: bash
+
+   gst-launch-1.0 -q audiotestsrc num-buffers=16 ! audioconvert ! fakesink
+   echo $?
+
+``echo $?`` 输出测试音频管线的退出码。确认返回 ``0`` 后再查询插件和显示服务。
+
+.. code-block:: bash
+
+   gst-inspect-1.0 amlv4l2h264dec
+   gst-inspect-1.0 amlv4l2h265dec
+   gst-inspect-1.0 amlv4l2vp9dec
+   gst-inspect-1.0 tensor_filter
+   systemctl is-active weston
+
+四条 ``gst-inspect-1.0`` 依次查询 H.264、H.265、VP9 解码器和 NNStreamer 张量处理插件。``systemctl`` 检查 Weston 服务状态。
+
+**预期输出**
+
+基础管线退出状态为 ``0``。插件查询输出包含 ``Factory Details``，Weston 状态为 ``active``。
+
+**结果判定**　音频管线正常退出，各插件均能查询，Weston 正常运行。继续按下方的视频编解码和 NPU 项目分别验证实际功能。
+
+**异常处理**　若提示 ``No such element or plugin``，记录缺少的插件名并核对镜像组件。若 Weston 未启动，请先检查显示器和图形服务。
+
+H.264 和 H.265 编解码
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**接口丝印**　通过 CON2 操作。验证实际播放时使用 J4 或已启用的 DSI 屏。
+
+**验证说明**　使用 60 帧 1280 × 720 测试图分别验证两种编码格式的编码、解析和硬件解码。此项可以在未连接显示器时执行。
+
+**操作步骤**
+
+第一条 ``gst-launch-1.0`` 将 NV12 测试图编码为 H.264，经 ``h264parse`` 解析后解码，输出到 ``fakesink``。紧接着用 ``echo $?`` 检查退出码。
+
+.. code-block:: bash
+
+   gst-launch-1.0 -v videotestsrc num-buffers=60 \
+       ! 'video/x-raw,format=NV12,width=1280,height=720,framerate=30/1' \
+       ! amlvenc ! 'video/x-h264,stream-format=byte-stream,alignment=au' \
+       ! h264parse ! amlv4l2h264dec is-vaat=true \
+       ! 'video/x-raw,format=NV12,width=1280,height=720' ! fakesink sync=false
+   echo $?
+
+第二条管线使用相同的输入，改用 H.265 编码、解析和解码。``echo $?`` 显示这次测试的退出码。
+
+.. code-block:: bash
+
+   gst-launch-1.0 -v videotestsrc num-buffers=60 \
+       ! 'video/x-raw,format=NV12,width=1280,height=720,framerate=30/1' \
+       ! amlvenc ! 'video/x-h265,stream-format=byte-stream,alignment=au' \
+       ! h265parse ! amlv4l2h265dec is-vaat=true \
+       ! 'video/x-raw,format=NV12,width=1280,height=720' ! fakesink sync=false
+   echo $?
+
+需要验证显示时，另按 :doc:`L61269-UM.用户手册` 中的本地视频播放步骤播放已知素材，检查画面和播放结束状态。
+
+**预期输出**
+
+在 ``GstFakeSink`` 输入端的 ``caps`` 中查找 ``width=(int)1280`` 和 ``height=(int)720``，末尾应出现 ``Got EOS``，退出码为 ``0``。
+
+**结果判定**　两种编码分别记录。对应管线正常结束、输出尺寸正确且没有 ERROR 时，该格式的编解码通过。屏幕播放效果按实际素材另行判定。
+
+**异常处理**　若提示 ``not-negotiated``，请先检查 ``is-vaat=true`` 和全尺寸 NV12 输出设置，再核对编码器、解析器和解码器是否与目标格式匹配。
+
+NPU 图像分类
+~~~~~~~~~~~~~~~~
+
+**接口丝印**　通过 CON2 操作，使用板载 NPU。
+
+**验证说明**　使用镜像随附的 A9 MobileNet 模型、固定输入和参考标签，检查模型加载及推理结果。
+
+**操作步骤**
+
+``cd`` 进入样例目录。``ls`` 确认模型、输入、参考文件和测试脚本齐全。
+
+.. code-block:: bash
+
+   cd /usr/bin/nnsample
+   ls mobilenetv1_subgraph_A9.adla 224x224x3_fish_uint8.bin golden.txt test_nnsample.sh
+
+运行 ``test_nnsample.sh``，依次检查基础模式、DMA、软件算子加速和两种动态输入尺寸。
+
+.. code-block:: bash
+
+   ./test_nnsample.sh mobilenetv1_subgraph_A9.adla
+
+**预期输出**
+
+以下为基础模式和最终汇总示例。随板参考文件中，第二种动态输入尺寸的标签为 ``2 140 13 14 141``。
+
+.. code-block:: text
+
+   Actual labels: 2 121 120 125 141
+   Expected labels: 2 121 120 125 141
+   base test pass
+   ...
+   All tests passed!
+
+**结果判定**　5 组测试各自的 ``Actual labels`` 与对应的 ``Expected labels`` 一致，汇总显示 ``All tests passed!``。
+
+**异常处理**　若模型加载失败，核对 A9 模型与运行时版本。若标签不一致，记录失败组名、实际标签和预期标签，核对输入与参考文件是否配套。
+
+J7 扩展排针
+--------------
+
+`J7 排针 GPIO 单路与批量输出`_　·　`J7 高电平幅值复核`_　·　`J7 排针 UART 收发`_
+
+J7 排针 GPIO 单路与批量输出
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**接口丝印**　J7（2×20 排针），以物理针号为准，探头地接 J7.9。测试的 23 路为 8、10、11、12、13、15、16、18、19、21、22、23、24、26、29、31、32、33、35、36、37、38、40。
+
+**验证说明**　验证上电默认低电平、单路控制、批量方波及停止后的输出状态。J7.3 和 J7.5 用于 I²C-4，J7.27 和 J7.28 用于 I²C-8。保留 J7.7，电源和地脚不参与输出测试。
+
+**操作步骤**
+
+断电移除扩展板和外部驱动源，接入高阻示波器或逻辑分析仪。使用 GPIO 测试配置上电，先核对节点及初值。
+
+.. code-block:: bash
+
+   ls -d /sys/class/leds/j7-*
+   ls /dev/i2c-4 /dev/i2c-8
+   cat /sys/class/leds/j7-*/brightness
+
+- ``ls -d /sys/class/leds/j7-*`` 列出按物理针号命名的测试节点。
+- ``ls /dev/i2c-4 /dev/i2c-8`` 确认两条保留的 I²C 总线仍有设备节点。
+- ``cat /sys/class/leds/j7-*/brightness`` 逐路读取软件输出值。
+
+先在 J7.8 观察单路波形，再测全部引脚。每次启动后至少观察三个完整周期再执行对应的停止命令。
+
+.. code-block:: bash
+
+   myzr-j7-led 8 start
+   cat /sys/class/leds/j7-08/hr_pattern
+
+观察 J7.8 至少 3 个完整周期后，停止单路输出，再启动全部 23 路。
+
+.. code-block:: bash
+
+   myzr-j7-led 8 stop
+   myzr-j7-led all start
+
+用仪器逐路确认周期和电平。记录结果后停止全部输出并复查。
+
+.. code-block:: bash
+
+   myzr-j7-led all stop
+   cat /sys/class/leds/j7-*/brightness
+
+``8 start`` 仅启动第 8 脚。第一条 ``cat`` 查看该脚的输出序列。``8 stop`` 停止单路输出并拉低该脚。``all start`` 启动全部 23 路。``all stop`` 停止全部输出并拉低引脚。最后一条 ``cat`` 检查各脚是否回到 0。
+
+**预期输出**
+
+启停成功时工具无输出。启动输出后才出现 ``hr_pattern``。第 8 脚的模式为 ``1 750 1 0 0 750 0 0``。每路高、低电平各持续约 750 ms，周期约 1.5 秒，占空比约 50%。开机和停止后均应读到 23 行 ``0``。
+
+样板内核跟踪记录了 138 个相邻边沿间隔，范围为 749.998 至 750.003 ms，23 路首次翻转相差最多 1.163 ms。上述数据反映软件时序，实际针脚波形和幅值用仪器确认。
+
+**结果判定**　单路测试仅目标引脚翻转，批量测试全部 23 路按目标周期翻转，停止后均回到低电平。
+
+**异常处理**　若缺少 ``j7-08`` 等节点，核对镜像的引脚配置。软件有输出而实测无波形时，先检查物理针号、探头接地和外部负载。
+
+J7 高电平幅值复核
+~~~~~~~~~~~~~~~~~~~~
+
+**接口丝印**　J7.11（GPIOZ_7）与 J7.19（GPIOZ_10）为一组，J7.29（GPIOC_6）与 J7.13（GPIOC_3）为另一组。J7.9 接仪表地。
+
+**验证说明**　检查两组引脚在固定高电平下的对地电压。两组供电域默认设计电压均为 3.1 V。VDDIO_Z 还用于 TF 卡信号电平切换，测试时记录插卡状态及对应供电电压。
+
+**操作步骤**
+
+按照上一节准备 GPIO 测试配置，断开外接负载。先停止方波，再设为持续高电平，避免万用表读到周期平均值。
+
+.. code-block:: bash
+
+   myzr-j7-led all stop
+   echo 1 > /sys/class/leds/j7-11/brightness
+   echo 1 > /sys/class/leds/j7-19/brightness
+   echo 1 > /sys/class/leds/j7-29/brightness
+   echo 1 > /sys/class/leds/j7-13/brightness
+
+- ``myzr-j7-led all stop`` 停止周期输出并将所有测试脚置低。
+- 第一条 ``echo 1`` 将 J7.11 置高，测量 VDDIO_Z 域的目标脚。
+- 第二条 ``echo 1`` 将 J7.19 置高，作为 J7.11 的同域对照。
+- 第三条 ``echo 1`` 将 J7.29 置高，测量 VDDIO_C 域的目标脚。
+- 第四条 ``echo 1`` 将 J7.13 置高，作为 J7.29 的同域对照。
+
+记录四脚对地电压，再执行 ``myzr-j7-led all stop`` 恢复全部低电平并复测。
+
+**预期输出**
+
+成功时命令无输出。分别记录 J7.11、J7.19、J7.29、J7.13 的稳定高电平和停止后的低电平，单位为 V。
+
+**结果判定**　同一供电域的空载引脚高电平接近该域实际供电，停止后接近 0 V。按对应供电域和测试要求分别记录每脚实测值。
+
+**异常处理**　整组偏低时核对供电域实际电压和 TF 卡状态。单脚偏低时检查复用、负载和连接。仅测得方波平均值时，改用固定高电平复测。 若读到约 1.8 V，请同时记录对应供电域电压和同组对照值。
+
+J7 排针 UART 收发
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**接口丝印**　J7.8（UART_E TX），J7.10（UART_E RX），J7.9（GND）。其余针脚见 :doc:`HM.硬件手册`。
+
+**验证说明**　以 UART_E 验证 J7 的复用及双向收发。准备电平匹配的 USB 转 UART 适配器。
+
+**操作步骤**
+
+1. 使用已释放 J7.8 和 J7.10 的 GPIO LED 占用并启用 UART_E 的设备树。核对 UART_E 实际节点及占用情况，关机断电。
+2. 板端 TX 接适配器 RX，板端 RX 接适配器 TX，J7.9 接 GND。重新上电，在电脑打开适配器串口，设置 ``115200 8N1``、无流控。
+3. 通过 CON2 登录，将 ``/dev/ttySX`` 换成 UART_E 实际节点，执行以下命令。最后一条命令启动后，在 15 秒内从适配器串口发送 ``HOST-to-J7`` 和换行符。
+
+.. code-block:: bash
+
+   uart=/dev/ttySX
+   stty -F "$uart" 115200 cs8 -parenb -cstopb -crtscts -ixon -ixoff -echo
+   printf 'J7-to-HOST\r\n' > "$uart"
+   timeout 15 head -n 1 "$uart"
+
+``uart`` 保存设备路径。``stty`` 设置 115200 波特率、8N1、无流控并关闭回显。``printf`` 向电脑发送一行文本。``head`` 接收电脑发来的一行，``timeout`` 将等待时间限制为 15 秒。
+
+**预期输出**
+
+主机串口终端收到 ``J7-to-HOST``，开发板的 CON2 调试串口显示 ``HOST-to-J7``。
+
+**结果判定**　电脑与开发板各收到一行完整的目标文本，无乱码、丢字或超时。
+
+**异常处理**　若接收超时，核对 TX/RX 交叉接线、共地和换行符。若出现乱码，确认适配器电平、波特率与串口格式。GPIO 测试配置下需先更换对应的 UART_E 配置。
+
+时钟与电源管理
+--------------
+
+`外置 RTC`_　·　`电源管理与电源键`_　·　`看门狗设备注册`_　·　`浅度休眠与 RTC1 唤醒（freeze）`_　·　`深度休眠与 RTC1 唤醒（mem）`_　·　`看门狗超时复位`_
+
+外置 RTC
+~~~~~~~~~~~~
+
+**接口丝印**　J5（RTC 备电），U36（外置 RTC），CON1（主电源）。
+
+**验证说明**　检查外置 RTC 驱动、读取硬件时钟、启动取时与备电保持。验证备电时需接入规格及极性均正确的备电单元，并准备可信时间源。
+
+**操作步骤**
+
+启动后尽早在串口执行以下命令，记录电脑和开发板的时间。
+
+.. code-block:: bash
+
+   cat /sys/class/rtc/rtc0/name /sys/class/rtc/rtc0/hctosys
+   hwclock -r -u -f /dev/rtc0
+   date -u
+   timedatectl status
+   dmesg | grep -iE 'rtc0|hctosys'
+
+``cat`` 读取外置 RTC 驱动名和启动取时标志。``hwclock`` 读取硬件时间。``date -u`` 显示系统 UTC 时间。``timedatectl`` 检查网络校时状态。``dmesg`` 读取内核日志，经 ``grep`` 筛选注册和取时记录。
+
+保持 J5 备电，依次完成三次检查。
+
+1. 间隔 30 秒后再次读取 RTC，核对走时。
+2. 断开网络，执行 ``systemctl reboot`` 重启系统，登录后重复上述检查。
+3. 记录时间并执行 ``systemctl poweroff`` 关机。关机完成后断开主电源和可能反向供电的 USB 线，保留 J5。恢复接线并上电，在联网校时前复查。比较关机前至重新采样的总间隔，包含关机和启动耗时。
+
+**预期输出**
+
+``name`` 显示 ``rtc-RSM85063 0-0051``。启动成功取时时，``hctosys`` 为 ``1``，启动日志有从 RTC 设置系统时钟的记录。掉电时间无效时可能出现 ``Power loss detected, invalid time`` 和 ``hctosys: unable to read the hardware clock``，此时 ``hctosys`` 为 ``0``。联网校时后，即使 ``hwclock`` 已能读到正确时间，仍以本次启动日志和 ``hctosys`` 判断开机取时是否成功。
+
+样板从关机前到恢复后共计 161 秒，与电脑计时相差不超过 1 秒。
+
+**结果判定**　RTC 可读，软件重启及断开主电源再上电后均有 ``hctosys=1``，两次 RTC 读数之差与电脑计时相符。
+
+**异常处理**　若见 ``Power loss detected``，检查 J5 备电极性和电压。先用可信时间源校准系统，再用 ``hwclock -w -u -f /dev/rtc0`` 将系统时间写入外置 RTC，重新启动后复测。
+
+电源管理与电源键
+~~~~~~~~~~~~~~~~
+
+**接口丝印**　CON1（Type-C 电源），K1（电源键），U3（IP6232）。
+
+**验证说明**　检查 PMIC 驱动和电源键输入设备。按随镜像交付的电源策略验证 K1 实际动作。
+
+**操作步骤**
+
+接入支持 9 V PD 的电源并启动，在串口执行以下命令。记录测试镜像对 K1 短按的预期处理，保存工作后短按一次并观察板上状态及串口日志。
+
+.. code-block:: bash
+
+   readlink /sys/bus/i2c/devices/2-0030/driver
+   grep -A 5 ip6232_pwrkey /proc/bus/input/devices
+
+- ``readlink /sys/bus/i2c/devices/2-0030/driver`` 查看地址 ``0x30`` 的 I²C 设备绑定的驱动。
+- ``grep -A 5 ip6232_pwrkey /proc/bus/input/devices`` 查找电源键输入设备及其处理器列表。
+
+**预期输出**
+
+驱动链接以 ``/ip6232`` 结尾，输入设备列表包含 ``Name="ip6232_pwrkey"``。短按 K1 后记录当前镜像电源策略规定的事件或状态变化。
+
+**结果判定**　驱动绑定和按键注册均正常时，驱动检查通过。短按动作符合镜像的电源策略时，按键功能通过。两项分别记录。
+
+**异常处理**　若设备存在但短按无响应，先检查当前镜像的按键策略和系统日志。若未提供按键策略，记录实际现象并将动作判定留待确认。
+
+看门狗设备注册
+~~~~~~~~~~~~~~
+
+**接口丝印**　SoC 内置看门狗，通过 CON2 检查。
+
+**验证说明**　核对 Linux 是否创建看门狗字符设备。本节只检查设备注册，超时复位安排在手册末尾。
+
+**操作步骤**
+
+.. code-block:: bash
+
+   ls -l /dev/watchdog*
+
+- ``ls -l /dev/watchdog*`` 列出看门狗设备节点及节点类型。
+
+**预期输出**
+
+设备列表包含 ``/dev/watchdog0``，长列表的首列以 ``c`` 开头。
+
+**结果判定**　``/dev/watchdog0`` 是字符设备，注册检查通过。整机复位请在最后按 `看门狗超时复位`_ 验证。
+
+**异常处理**　若缺少设备节点，请检查内核驱动和设备树配置，并保留启动日志。
+
+.. _a311y3-freeze:
+
+浅度休眠与 RTC1 唤醒（freeze）
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**接口丝印**　CON1（电源），CON2（调试串口）。定时唤醒使用 SoC 片内 RTC1，J5 备电连接的是外置 RTC0。
+
+**验证说明**　验证系统进入 s2idle 后能被 RTC1 定时唤醒，并检查外设恢复情况。使用带有 ``myzr-power-test`` 的镜像。保存工作，结束持续读写，保持供电，打开串口日志记录。
+
+**操作步骤**
+
+先记录以太网、蓝牙、Weston 和已接入磁盘的状态。执行以下命令检查休眠模式、唤醒源和成功、失败计数。
+
+.. code-block:: bash
+
+   cat /sys/power/state
+   cat /sys/power/mem_sleep
+   cat /sys/class/rtc/rtc1/device/power/wakeup
+   cat /sys/class/rtc/rtc1/wakealarm
+   cat /sys/power/suspend_stats/success /sys/power/suspend_stats/fail
+
+- ``cat /sys/power/state`` 列出内核支持的电源状态。
+- ``cat /sys/power/mem_sleep`` 查看 ``mem`` 可选模式，方括号标出当前模式。
+- ``cat /sys/class/rtc/rtc1/device/power/wakeup`` 检查片内 RTC 的唤醒权限。
+- ``cat /sys/class/rtc/rtc1/wakealarm`` 检查是否已有其他任务设置的闹钟。
+- ``cat /sys/power/suspend_stats/success /sys/power/suspend_stats/fail`` 依次读取成功和失败次数，供恢复后比较。
+
+确认支持 ``freeze``、唤醒权限为 ``enabled`` 且闹钟为空。有既定闹钟时等待原任务结束。执行第一条命令后等待自动恢复，立即读取退出码。
+
+.. code-block:: bash
+
+   myzr-power-test freeze
+   echo $?
+   cat /sys/power/suspend_stats/success /sys/power/suspend_stats/fail
+   dmesg | grep -E 'PM: suspend entry|PM: suspend exit'
+
+- ``myzr-power-test freeze`` 用系统时间校准 RTC1，设定 10 秒闹钟后进入浅度休眠，恢复时清除测试闹钟。
+- ``echo $?`` 显示本次测试的退出码。
+- ``cat /sys/power/suspend_stats/success /sys/power/suspend_stats/fail`` 复查成功与失败次数。
+- ``dmesg`` 读取本次启动的内核日志。
+- ``grep -E`` 提取休眠入口和退出记录，检查最后一对消息。
+
+恢复后重复以太网连通、SSH 登录、蓝牙实时扫描及 PCIe 章节中的在线和挂载检查，确认 Weston 桌面能刷新。记录本次实际接入的外设。
+
+**预期输出**
+
+样板支持 ``freeze mem disk``，内存休眠模式显示 ``s2idle [deep]``。直接写入 ``freeze`` 时进入 s2idle。以下为串口和内核日志节选。
+
+.. code-block:: text
+
+   Entering freeze with a 10 second RTC1 alarm
+   PM: suspend entry (s2idle)
+   PM: suspend exit
+   Resume after 10s, suspend success counter 1 -> 2
+   0
+
+样板在 10 秒后恢复，浅度休眠和定时唤醒通过。
+
+**结果判定**　日志显示进入 s2idle 并退出，脚本计时为 9 至 20 秒（含边界），退出码为 0，成功次数增加且失败次数不变。已接入的外设应恢复工作。
+
+**异常处理**　若提示 ``RTC1 wakeup unavailable``，检查 RTC1 唤醒权限和闹钟节点。若未按时恢复，记录串口最后一条输出，并检查本轮是否出现 ``PM: suspend exit``。
+
+深度休眠与 RTC1 唤醒（mem）
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**接口丝印**　CON1（电源），CON2（调试串口），接入 NVMe 时同时检查 J3。
+
+**验证说明**　验证 ``mem`` 对应的 deep 模式及设备恢复。按 `浅度休眠与 RTC1 唤醒（freeze）`_ 的准备步骤检查 RTC1，记录计数和外设状态。确认已接入的 NVMe 在线并停止写入。
+
+**操作步骤**
+
+先执行第一条命令，确认方括号内为 ``deep``。若工具提示 ``RTC1 already has an alarm``，等待已有闹钟任务结束再测。启动测试后等待定时恢复，紧接着读取退出码。
+
+.. code-block:: bash
+
+   cat /sys/power/mem_sleep
+
+确认输出为 ``s2idle [deep]`` 后再执行以下命令。
+
+.. code-block:: bash
+
+   myzr-power-test mem
+   echo $?
+   cat /sys/power/suspend_stats/success /sys/power/suspend_stats/fail
+   dmesg | grep -E 'PM: suspend entry|PM: suspend exit|nvme_suspend|failed to suspend'
+
+- ``cat /sys/power/mem_sleep`` 核对内核当前选择的内存休眠模式。
+- ``myzr-power-test mem`` 校准 RTC1 并设置 10 秒闹钟，确认 deep 已选中后进入深度休眠。
+- ``echo $?`` 显示深度休眠测试的退出码。
+- ``cat /sys/power/suspend_stats/success /sys/power/suspend_stats/fail`` 读取恢复后的成功、失败计数。
+- ``dmesg`` 读取内核日志。
+- ``grep -E`` 筛选进入和退出记录以及设备挂起失败信息。
+
+按上一节复查网络、SSH、蓝牙、Weston 及磁盘。
+
+**预期输出**
+
+.. code-block:: text
+
+   s2idle [deep]
+   Entering mem with a 10 second RTC1 alarm
+   PM: suspend entry (deep)
+   PM: suspend exit
+   Resume after 11s, suspend success counter 2 -> 3
+   0
+
+样板在 SSD 重新上线后复测，11 秒恢复，累计成功 3 次、失败 0 次。
+
+**结果判定**　日志显示进入 deep 并退出，脚本计时为 9 至 20 秒（含边界），退出码为 0，成功次数增加且失败次数不变，外设恢复正常。K1 按键唤醒和休眠功耗待测。
+
+**异常处理**　若提示 ``Deep sleep is not selected``，核对镜像的休眠模式。若出现 ``nvme_suspend returns -16``，保存日志并按 `PCIe 枚举与 NVMe 连续读取`_ 核对 SSD 是否在线。
+
+.. _a311y3-watchdog-reset:
+
+看门狗超时复位
+~~~~~~~~~~~~~~
+
+**接口丝印**　CON2（调试串口），CON1（电源），SoC 内置看门狗。
+
+**验证说明**　验证硬件看门狗超时能否触发整机复位，并通过启动原因和启动 ID 确认复位来源。
+
+**操作步骤**
+
+.. warning::
+
+   下方命令会触发整机复位。请先保存工作并停止存储写入，确认串口正在连续记录，保持开发板供电。
+
+在 Linux 下记录启动 ID，再启动超时测试。等待开发板自动重启。
+
+.. code-block:: bash
+
+   cat /proc/sys/kernel/random/boot_id
+   myzr-power-test watchdog-reset
+
+- ``cat /proc/sys/kernel/random/boot_id`` 读取复位前的启动 ID。
+- ``myzr-power-test watchdog-reset`` 同步文件系统并触发驱动的 5 秒看门狗超时测试。
+
+观察 U-Boot 输出，重新登录 Linux 后执行以下命令。
+
+.. code-block:: bash
+
+   cat /proc/sys/kernel/random/boot_id
+   grep -o 'reboot_mode=[^ ]*' /proc/cmdline
+   systemctl is-system-running
+
+- ``cat /proc/sys/kernel/random/boot_id`` 读取新一轮启动 ID，与复位前记录比较。
+- ``grep -o 'reboot_mode=[^ ]*' /proc/cmdline`` 提取引导程序传给内核的重启原因。
+- ``systemctl is-system-running`` 检查系统是否已完成启动并正常运行。
+
+**预期输出**
+
+.. code-block:: text
+
+   Expect a hardware reset in 5 seconds. Boot ID: ...
+   watchdog timeout test: reset in 5 seconds
+   reboot_mode: watchdog_reboot
+   reboot_mode=watchdog_reboot
+   running
+
+样板从触发到复位约 5.02 秒。
+
+**结果判定**　约 5 秒后自动复位，启动 ID 改变，重启原因为 ``watchdog_reboot``，系统恢复到 ``running``。
+
+**异常处理**　若输出 ``Watchdog timeout test unavailable``，检查镜像是否包含测试驱动及对应的 debugfs 节点。若出现 ``Watchdog failed to reset the board``，本轮复位失败。

@@ -52,8 +52,8 @@
    * - 使用存储设备
      - U2、J1、J2、J3、背面 J6
      - :ref:`a311y3-um-storage`
-   * - 显示桌面、录音和播放
-     - J4、U30、板载双麦克风
+   * - 显示桌面、触摸、录音和播放
+     - J4、U29、U30、U34、U35
      - :ref:`a311y3-um-display`、:ref:`a311y3-um-audio`
    * - 采集图像
      - U27、U28、USB 主机口
@@ -208,10 +208,10 @@
 .. code-block:: bash
 
    # ====> Input:
-   scp demo.txt root@192.168.137.100:/data/
-   scp root@192.168.137.100:/data/demo.txt demo-back.txt
+   scp -O demo.txt root@192.168.137.100:/data/
+   scp -O root@192.168.137.100:/data/demo.txt demo-back.txt
 
-第一条命令上传文件，第二条将它取回并另存为 ``demo-back.txt``。两次传输完成后，打开取回的文件，核对内容与原文件一致。
+本镜像提供 Dropbear 和 ``scp``。使用默认通过 SFTP 传输的 OpenSSH 客户端时，加大写 ``-O`` 选择 SCP 协议。旧版客户端若提示不支持该选项，可去掉 ``-O``。第一条命令上传文件，第二条将它取回并另存为 ``demo-back.txt``。两次传输完成后，打开取回的文件，核对内容与原文件一致。
 
 **4. 检查双向传输速率**
 
@@ -251,21 +251,26 @@ Wi-Fi 与蓝牙
    systemctl is-active wifi wpa_supplicant
    rfkill list
    wpa_cli -i wlan0 ping
+
+``systemctl`` 检查无线初始化和连接管理服务。``rfkill`` 分别列出各无线开关。``wpa_cli`` 检查本地控制接口，正常返回 ``PONG``。
+
+.. code-block:: bash
+
+   # ====> Input:
    wpa_cli -i wlan0 scan
-   # scan 返回 OK 后，继续运行后面的命令
+
+``scan`` 发起扫描。返回 ``OK`` 后等待几秒，再查询结果。
+
+.. code-block:: bash
+
+   # ====> Input:
    wpa_cli -i wlan0 scan_results
 
+``scan_results`` 列出频率、信号和网络名。``2412`` 和 ``5180`` 分别是 2.4 GHz 和 5 GHz 的频率示例，单位为 MHz。若 ``wlan-dev`` 显示软阻止而 ``phy0`` 未阻止，先查看实际扫描结果。扫描失败且 Wi-Fi 受软阻止时，用 ``rfkill unblock wifi`` 解除后重试。
 
-``systemctl`` 检查无线初始化服务和连接管理服务。``rfkill`` 显示无线开关状态。``ping`` 子命令检查本地控制接口，正常返回 ``PONG``。``scan`` 发起扫描，返回 ``OK`` 后等待几秒，再运行 ``wpa_cli -i wlan0 scan_results`` 查看频率、信号和网络名称。
+**2. 配置 Wi-Fi 网络**
 
-若显示 ``Soft blocked: yes``，执行 ``rfkill unblock wifi`` 解除 Wi-Fi 软件阻止。扫描列表中的 ``2412`` 和 ``5180`` 分别是 2.4 GHz 和 5 GHz 频段的频率示例，单位为 MHz。
-
-**2. 配置 WiFi 网络连接**
-
-.. hint::
-
-   | WiFi 网络默认配置为 ``ssid="MY-HOSTAP", psk="My12345678", key_mgmt=WPA-PSK``。
-   | 如果把手机热点的名称配置为 ``MY-HOSTAP``，密码 ``My12345678``，且允许连接。就可以跳过这一步骤到 ``3. 连接 WPA2 的 WiFi 网络``
+示例镜像预设 WPA2 热点 ``MY-HOSTAP``，密码为 ``My12345678``。若手机热点使用相同设置并允许连接，可直接到第 3 步检查连接状态。
 
 开发镜像由 ``wpa_supplicant`` 负责关联，由 ``systemd-networkd`` 获取 IP。确认配置文件可写。先用 ``mktemp`` 创建独立备份文件，用 ``cp`` 复制原配置，再用 ``echo`` 记下备份路径。确认备份成功后用 ``vi`` 编辑配置。
 
@@ -287,7 +292,9 @@ Wi-Fi 与蓝牙
        key_mgmt=WPA-PSK
    }
 
-**3. 连接 WPA2 的 WiFi 网络**
+**3. 检查 WPA2 连接**
+
+仅在修改过配置文件时执行以下两条命令。
 
 .. code-block:: bash
 
@@ -303,32 +310,56 @@ Wi-Fi 与蓝牙
    wpa_cli -i wlan0 status
    ip -br -4 address show dev wlan0
    ip -4 route show default dev wlan0
-   ping -I wlan0 -c 3 www.baidu.com
 
-``status`` 应显示目标 ``ssid`` 和 ``wpa_state=COMPLETED``。两条 ``ip`` 命令分别查询无线地址和网关。将最后一条命令是用 ping 进行测试，``ping`` 应从 ``wlan0`` 收到回复。网线同时连接时，指定接口可避免流量改走有线网络。
+``status`` 应显示目标 ``ssid`` 和 ``wpa_state=COMPLETED``。两条 ``ip`` 命令分别查询无线地址和默认网关。将下方地址换成 ``default via`` 后的网关地址。``ping`` 指定从 ``wlan0`` 发送 3 个探测包，避免流量改走有线网络。
+
+.. code-block:: bash
+
+   # ====> Input:
+   ping -I wlan0 -c 3 192.168.1.1
 
 .. code-block:: text
 
    # wpa_cli -i wlan0 status 输出包含：
    ssid=MY-HOSTAP
    wpa_state=COMPLETED
-   # ping -I wlan0 -c 3 www.baidu.com 输出包含：
+   # ping -I wlan0 -c 3 192.168.1.1 输出包含：
    3 packets transmitted, 3 received, 0% packet loss
 
-若已关联但没有地址，用 ``networkctl status wlan0`` 查看租约。需要撤销时，在原终端执行 ``cp "$backup" /etc/wpa_supplicant.conf`` 恢复备份，再执行 ``wpa_cli -i wlan0 reconfigure`` 重新载入。重新登录后请将 ``$backup`` 换成记录的完整路径。
+若已关联但没有地址，用 ``networkctl status wlan0`` 查看租约。已创建备份且需要撤销修改时，在原终端执行 ``cp "$backup" /etc/wpa_supplicant.conf`` 恢复备份，再执行 ``wpa_cli -i wlan0 reconfigure`` 重新载入。重新登录后请将 ``$backup`` 换成记录的完整路径。
 
-**3. 发现并连接蓝牙设备**
+**4. 发现并连接蓝牙设备**
 
-让蓝牙键盘进入配对模式。在板端执行以下命令，先检查服务，再查看控制器和实时扫描结果。
+先用 ``systemctl`` 依次检查无线初始化、蓝牙控制器初始化和蓝牙服务。
 
 .. code-block:: bash
 
    # ====> Input:
    systemctl is-active wifi bluez bluetooth
+
+三项均为 ``active`` 时直接检查控制器。若依次为 ``active``、``inactive``、``inactive``，先在本次开机期间启动蓝牙，再确认三项服务均已运行。
+
+.. code-block:: bash
+
+   # ====> Input:
+   systemctl start bluez bluetooth
+   systemctl is-active wifi bluez bluetooth
+
+第一条命令初始化控制器并启动蓝牙服务，第二条复查运行状态。若启动报错，用 ``journalctl -b -u bluez -u bluetooth --no-pager`` 查看本次启动日志。
+
+.. code-block:: bash
+
+   # ====> Input:
    bluetoothctl show
+
+``show`` 查询控制器，预期为 ``Powered: yes``。已有控制器但显示 ``Powered: no`` 时，用 ``bluetoothctl power on`` 上电。让蓝牙键盘进入配对模式，再执行以下命令。
+
+.. code-block:: bash
+
+   # ====> Input:
    bluetoothctl --timeout 12 scan on
 
-三项服务应依次显示 ``active``。``show`` 应显示 ``Powered: yes``。限时扫描期间，确认出现目标设备的名称和地址。若控制器关闭，执行 ``bluetoothctl power on`` 开启，再扫描一次。
+这条命令扫描 12 秒。看到 ``Discovery started`` 后，等候目标设备的名称和地址。若未出现，检查键盘是否仍处于可发现状态，重新扫描。
 
 执行 ``bluetoothctl`` 进入 **蓝牙交互终端**。用实际设备地址替换示例，逐条输入。``agent`` 注册配对代理，``default-agent`` 将其设为当前默认代理。``scan on`` 保持发现目标，``pair`` 发起配对，按提示在键盘上完成确认。
 
@@ -355,7 +386,7 @@ Wi-Fi 与蓝牙
 .. _a311y3-um-storage:
 
 板载存储、USB、TF 卡与 PCIe 存储
------------------------------
+-------------------------------------
 
 **1. 区分系统盘与外接存储**
 
@@ -366,7 +397,7 @@ Wi-Fi 与蓝牙
    findmnt /data
    df -h /data
 
-``lsblk`` 将磁盘、分区和挂载点对应起来。``findmnt`` 核对数据分区的来源。``df`` 查看可用空间。样板的板载 存储为 ``mmcblk0``，容量约 ``58.2G``，应用文件可放在 ``/data``。下表中的设备名以实际枚举为准。
+``lsblk`` 将磁盘、分区和挂载点对应起来。``findmnt`` 核对数据分区的来源。``df`` 查看可用空间。样板的板载存储为 ``mmcblk0``，容量约 ``58.2G``，应用文件可放在 ``/data``。下表中的设备名以实际枚举为准。
 
 .. list-table:: 存储设备示例
    :header-rows: 1
@@ -390,7 +421,7 @@ Wi-Fi 与蓝牙
 
 **2. 验证 USB 主机口**
 
-``J1`` 为白色双层 USB 2.0 插座，``J2`` 为蓝色双层 USB 3.0 插座。在插入 U 盘前后分别执行以下命令。``lsusb -t`` 显示设备树和协商速率，``lsblk`` 查找新增分区，``dmesg`` 配合 ``tail`` 查看最近的枚举信息。
+``J1`` 为白色双层 USB 2.0 插座，``J2`` 为蓝色双层 USB 3.0 插座。在插入 U 盘前后分别执行以下命令。``lsusb -t`` 显示 USB 拓扑和协商速率，``lsblk`` 查找新增分区，``dmesg`` 配合 ``tail`` 查看最近的枚举信息。
 
 .. code-block:: bash
 
@@ -415,6 +446,8 @@ Wi-Fi 与蓝牙
    J6 位于开发板背面
 
 从 eMMC 启动 Linux 后，插入已有文件系统的 TF 卡。执行 ``lsblk -f`` 查看文件系统和挂载点。若 ``FSTYPE`` 位于 ``mmcblk1`` 这一行，使用整卡设备。若位于 ``mmcblk1p1``，使用该分区。已自动挂载时直接进入第 5 步。
+
+例如，一张 64 GB 的 exFAT 卡可显示为 ``mmcblk1p1``、``59.5G``，挂载于 ``/run/media/mmcblk1p1``。
 
 若存在文件系统但挂载点为空，先用 ``ls -ld /mnt`` 确认挂载目录存在。以下示例用 ``mktemp`` 创建空目录，再用 ``mount`` 挂载已确认的分区，最后用 ``findmnt`` 查看实际来源和访问权限。
 
@@ -441,7 +474,7 @@ Wi-Fi 与蓝牙
 
 第二条命令显示实际协商速率和链路宽度。``cat`` 查询控制器状态。``lsblk`` 确认 SSD 容量和分区。样板的 Gen2 ×1 链路显示 ``Speed 5GT/s`` 和 ``Width x1``，控制器状态为 ``live``。已有文件系统的分区可以按第 3 步手动挂载。
 
-若出现 ``controller is down`` 或 ``I/O error``，停止读写并保存日志。断电检查转接板供电和排线，重新启动后确认控制器恢复为 ``live``，再访问文件。
+若 ``lspci`` 只显示 ``PCI bridge``，说明尚未枚举到 SSD。用 ``dmesg | grep -iE 'pcie|nvme'`` 检查链路日志。若出现 ``controller is down`` 或 ``I/O error``，停止读写并保存日志。断电检查转接板供电和排线，重新启动后确认控制器恢复为 ``live``，再访问文件。
 
 **5. 写入文件并校验读回内容**
 
@@ -453,6 +486,8 @@ Wi-Fi 与蓝牙
    volume=/run/media/sda1
    findmnt -M "$volume"
    df -h "$volume"
+
+测试 U 盘或 TF 卡前，用 ``dmesg | grep -F 'Volume was not properly unmounted'`` 查询上次未正常卸载的记录。若提示中的设备名与待测分区相同，先备份数据，再安全卸载并在电脑上检查文件系统。确认正常后再写入。
 
 第一行指定测试位置。``findmnt -M`` 必须显示目标设备和准确的挂载点。``df`` 应显示至少 8 MiB 可用空间。下列命令在目标卷创建唯一的临时文件。逐条执行，若创建或写入失败，请停止本轮校验。
 
@@ -484,28 +519,84 @@ Wi-Fi 与蓝牙
 
 .. _a311y3-um-display:
 
-HDMI、MIPI DSI 与 GPU 显示
---------------------------
+HDMI、MIPI DSI、触摸与 GPU 显示
+-------------------------------------
 
-**1. 检查 HDMI 桌面**
+**1. 查看当前显示方式**
 
-将 Micro HDMI 线接到 ``J4``，显示器选择对应输入源，鼠标接到 USB 主机口。启动带 Weston 桌面的镜像后检查显示状态。
+``J4`` 接 Micro HDMI 显示器。微雪 7-DSI-TOUCH-C（WS7C，1024 × 600）可接 ``U29`` 或 ``U30``，两者选一个。更换屏幕排线前请关机断电。已进入 Linux 时，先检查本次启动实际启用的输出。
 
 .. code-block:: bash
 
    # ====> Input:
-   cat /sys/class/drm/card*-HDMI-*/status
-   cat /sys/class/drm/card*-HDMI-*/modes
-   systemctl is-active weston
+   tr ' ' '\n' < /proc/cmdline | grep -E '^(lcd[01]|connector[01]_type|outputmode2?)='
+   grep -H . /sys/class/drm/card*-*/status
+   systemctl is-active system-config weston
    grep -E 'preferred, current|enabled with head' /var/log/weston.log
 
-前两条命令分别读取 HDMI 连接状态和显示器支持的模式。``systemctl`` 应返回 ``active``。``grep`` 显示 Weston 启用的输出和当前模式。样板连接 1080p 显示器时显示 ``connected``，桌面工作在 1920 × 1080、60 Hz，鼠标指针可移动。
+``tr`` 将启动参数分行，``grep`` 筛选屏型、接口和分辨率。第二行列出连接器状态，检查 MIPI 和 HDMI 行即可。``systemctl`` 依次检查系统配置和桌面服务，两项均应为 ``active``。最后一行查看 Weston 实际启用的输出和当前模式。
 
-若 ``status`` 为 ``disconnected``，检查线缆、输入源和显示器电源。若为 ``connected`` 但无桌面，执行 ``journalctl -b -u weston --no-pager`` 查看本次启动的桌面日志。
+例如，U29 单屏的关键输出如下。此模式下没有 HDMI 连接器，插入 HDMI 线后仍需切换模式。
+
+.. code-block:: text
+
+   lcd0=0x3c000083,,ws7c
+   connector0_type=MIPI-A
+   outputmode=1024x600p60hz
+   /sys/class/drm/card0-MIPI-A/status:connected
+   active
+   active
+   1024x600@60.0, preferred, current, ...
+   Output 'DSI-1' enabled with head(s) DSI-1
+
+**2. 选择单屏或双屏**
+
+支持 ``display_mode`` 的镜像共用一份设备树。按接线从下表选择一种模式。当前输出已符合要求时，跳到第 3 步。
+
+.. list-table:: 显示模式与板端接口
+   :header-rows: 1
+   :class: um-table
+
+   * - U-Boot 设置
+     - 屏幕接线
+     - Linux 连接器
+   * - ``hdmi`` （默认）
+     - J4
+     - HDMI
+   * - ``dsi0``
+     - U29（LCD0）
+     - MIPI-A
+   * - ``dsi0-hdmi``
+     - U29 和 J4
+     - MIPI-A 和 HDMI
+   * - ``dsi1``
+     - U30（LCD1）
+     - MIPI-B
+   * - ``dsi1-hdmi``
+     - U30 和 J4
+     - MIPI-B 和 HDMI
+
+保存工作后重新启动，在串口出现 ``Hit any key to stop autoboot`` 时按键。看到 ``a9_by401#`` 后，在 **U-Boot** 输入 ``printenv display_mode`` 查看并记录原值。若提示变量未定义，先核对引导程序和镜像版本。
+
+以下示例选择 U29 单屏。需要双屏时，将第一行的 ``dsi0`` 换成 ``dsi0-hdmi`` 或 ``dsi1-hdmi``。恢复 HDMI 单屏时换成 ``hdmi``。
+
+.. code-block:: text
+
+   setenv display_mode dsi0
+   saveenv
+   reset
+
+``setenv`` 选择模式，``saveenv`` 将环境保存到板载存储，确认保存成功后用 ``reset`` 重启。进入 Linux 后重复第 1 步，核对实际输出。
+
+**3. 检查画面**
+
+* **HDMI**　显示器选择 J4 所接的输入源。执行 ``cat /sys/class/drm/card*-HDMI-*/modes`` 查看支持的模式。插线后状态应为 ``connected``，Weston 日志应出现 ``HDMI-A-1``。例如，1080p60 显示器可显示 ``1920x1080@60.0``。若为 ``disconnected``，检查显示器电源、输入源和线缆。
+* **MIPI DSI**　执行 ``grep -H . /sys/class/aml_lcd/lcd*/power_on`` 查看屏幕电源。U29 对应 ``lcd0``，U30 对应 ``lcd1``，应显示 ``lcd power state: 1``。Weston 将当前启用的 DSI 屏标为 ``DSI-1``。WS7C 应显示 1024 × 600、60 Hz 的桌面。
+* **双屏**　两路均应为 ``connected``。按下一步打开测试窗口，分别移到两个屏幕上确认画面连续刷新。若屏幕已连接但无桌面，用 ``journalctl -b -u system-config -u weston --no-pager`` 查看屏幕初始化和桌面日志。
 
 .. _a311y3-um-wayland:
 
-**2. 从串口或 SSH 启动图形程序**
+**4. 从串口或 SSH 启动图形程序**
 
 在运行图形程序的终端依次执行以下命令。后面的摄像头预览和视频播放也使用相同设置，新开终端后需重新设置。
 
@@ -517,36 +608,27 @@ HDMI、MIPI DSI 与 GPU 显示
    ls -l "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
    weston-simple-egl
 
-两条 ``export`` 分别指定运行目录和 Wayland 显示名称。``ls`` 确认该套接字存在。``weston-simple-egl`` 绘制旋转三角形。图形持续转动、终端周期性输出帧率即表明渲染和显示链路工作。按 ``Ctrl+C`` 退出。
+两条 ``export`` 分别指定运行目录和 Wayland 显示名称。``ls`` 确认套接字存在。``weston-simple-egl`` 绘制旋转三角形。观察图形是否连续转动，约 5 秒后终端应输出帧率。按 ``Ctrl+C`` 退出。
 
-**3. 使用 MIPI DSI 和 HDMI 双屏**
+**5. 使用 WS7C 触摸屏**
 
-断电后把微雪 7-DSI-TOUCH-C 屏接到 ``U30`` （MIPI-B / LCD1），HDMI 显示器接 ``J4``。使用配套 WS7C 双屏配置。核对配置时，在 U-Boot 倒计时内按键，在 **U-Boot** 中执行以下命令。
-
-.. code-block:: text
-
-   printenv connector0_type connector1_type panel1_type outputmode
-   boot
-
-``printenv`` 读取显示参数，``boot`` 继续启动。样板双屏配置如下。若板上为 HDMI 单屏配置，请先取得适配该面板的双屏镜像和配置。
-
-.. code-block:: text
-
-   connector0_type=MIPI-B
-   connector1_type=HDMI-A-A
-   panel1_type=ws7c
-   outputmode=1024x600p60hz
-
-回到 **开发板 Linux**，第一条命令查看 LCD1 上电状态，后两条分别检查 DSI 和 HDMI 的连接状态。
+屏幕上电并识别到 GT911 后，系统自动加载触摸驱动。轻触桌面图标，滑动手指并抬起，检查响应位置和松手动作。双屏时触摸应作用于 DSI 屏上的窗口。
 
 .. code-block:: bash
 
    # ====> Input:
-   cat /sys/class/aml_lcd/lcd1/power_on
-   cat /sys/class/drm/card*-MIPI-B/status
-   cat /sys/class/drm/card*-HDMI-*/status
+   ls -l /sys/bus/i2c/devices/*-005d/driver
+   grep -H . /sys/class/input/event*/device/name | grep goodix
+   grep -E 'goodix-ts-mipi|DSI-1 by udev' /var/log/weston.log
 
-预期看到 ``lcd power state: 1`` 和两个 ``connected``。重复上节渲染操作，将窗口移到两个屏幕上分别观察。DSI 屏应显示 1024 × 600，HDMI 屏应显示 1920 × 1080，两屏均能独立刷新。若需触摸操作，另用手指点击屏幕不同位置，核对事件是否落在对应窗口。
+``ls`` 检查触摸驱动绑定。第二行按名称查找输入设备，第三行核对 Weston 将同一设备分配到哪个屏幕。U29 的设备地址为 ``4-005d``，U30 为 ``8-005d``。以下为 U29 示例，``event6`` 的编号随枚举顺序变化。
+
+.. code-block:: text
+
+   /sys/class/input/event6/device/name:goodix-ts-mipi
+   associating input device event6 with output DSI-1 (DSI-1 by udev)
+
+有画面但触摸无响应时，先确认所选模式与排线接口匹配，再检查 ``goodix-ts`` 驱动链接和输入设备。触摸位置偏移或落在另一屏时，核对日志中的事件编号和 ``DSI-1`` 映射。多点操作及升级排查见 :ref:`a311y3-svm-touch`。
 
 .. _a311y3-um-audio:
 
@@ -566,7 +648,7 @@ HDMI、MIPI DSI 与 GPU 显示
 
 **2. 录制并回放语音**
 
-使用带扬声器且支持双声道 PCM 的 HDMI 显示器，先调低音量。在录音的 5 秒内对着板载麦克风说话。
+先按 :ref:`a311y3-um-display` 选择包含 J4 的模式，确认 HDMI 画面正常。使用带扬声器且支持双声道 PCM 的 HDMI 显示器，先调低音量。在录音的 5 秒内对着板载麦克风说话。
 
 .. code-block:: bash
 
@@ -631,7 +713,7 @@ MIPI CSI 与 USB 摄像头
    ls -l /sys/bus/i2c/devices/8-001a/driver /sys/bus/i2c/devices/4-003c/driver
    systemctl status isp --no-pager
 
-``v4l2-ctl`` 将 V4L2 设备名与视频节点对应起来。后两条用于 MIPI 摄像头。``ls`` 检查传感器是否绑定驱动，``systemctl`` 检查图像信号处理器（ISP）的初始化结果。只接一个模组时，只需检查对应的驱动链接。
+``v4l2-ctl`` 将 V4L2 设备名与视频节点对应起来。后两条用于 MIPI 摄像头。``ls`` 检查传感器是否绑定驱动，``systemctl`` 检查图像信号处理器（ISP）的初始化结果。只接一个模组时，只需检查对应的驱动链接。只用 USB 摄像头时，若 ISP 显示 ``No supported CSI sensor is bound; skipping ISP startup.`` 且退出状态为 ``0/SUCCESS``，可直接执行第 3 步。
 
 .. list-table:: 开发镜像上的采集配置示例
    :header-rows: 1
@@ -680,7 +762,7 @@ MIPI CSI 与 USB 摄像头
        ! videoconvert ! 'video/x-raw,format=NV12' \
        ! waylandsink sync=false fullscreen=true
 
-需要双摄同屏时，先确认两路单独预览均正常，再按 :doc:`L61269-TM.测试手册` 中的“MIPI CSI 摄像头预览”运行左右拼屏示例。
+需要双摄同屏时，先确认两路单独预览均正常，再按 :doc:`L61269-SVM.系统验证手册` 中的“MIPI CSI 摄像头预览”运行左右拼屏示例。
 
 **3. 使用 USB 摄像头**
 
@@ -777,7 +859,7 @@ J7 扩展排针
    i2cdetect -l
    ls /dev/i2c-4 /dev/i2c-8
 
-第一条命令列出作为 GPIO 测试输出的物理针号。``i2cdetect -l`` 仅列出 I²C 控制器。最后一条检查两条总线的设备文件。外接模块应使用空闲地址，按模块手册核对供电和上拉电压。
+第一条命令列出作为 GPIO 测试输出的物理针号。``i2cdetect -l`` 仅列出 I²C 控制器。最后一条检查两条总线的设备文件。外接模块应使用空闲地址，按模块手册核对供电和上拉电压。WS7C 接 U29 时使用 I²C-4，接 U30 时使用 I²C-8，请避开相应总线的屏幕控制地址 ``0x45`` 和触摸地址 ``0x5D``。
 
 若已接入配套摄像头，执行 ``ls -l /sys/bus/i2c/devices/4-003c/driver`` 检查 I²C-4 上的 OV5640，或执行 ``ls -l /sys/bus/i2c/devices/8-001a/driver`` 检查 I²C-8 上的 IMX462。链接指向对应驱动后，再按 :ref:`a311y3-um-camera` 取流，确认设备能实际工作。
 
@@ -791,7 +873,7 @@ J7 扩展排针
    myzr-j7-led 8 start
    cat /sys/class/leds/j7-08/hr_pattern
 
-``start`` 启动第 8 脚的周期输出。``cat`` 读取软件设置，应显示 ``1 750 1 0 0 750 0 0``。示波器应观测到高、低电平各约 750 ms，周期约 1.5 秒。电平幅值以实际测量为准。
+``start`` 启动第 8 脚的周期输出，启用后才会出现 ``hr_pattern``。``cat`` 读取软件设置，应显示 ``1 750 1 0 0 750 0 0``。示波器应观测到高、低电平各约 750 ms，周期约 1.5 秒。电平幅值以实际测量为准。
 
 .. code-block:: bash
 
@@ -799,7 +881,7 @@ J7 扩展排针
    myzr-j7-led 8 stop
    cat /sys/class/leds/j7-08/brightness
 
-``stop`` 停止输出并拉低该脚。``cat`` 应返回 ``0``，示波器应显示稳定低电平。如需逐路验证全部 23 个节点，请参看 :doc:`L61269-TM.测试手册` 的 J7 批量输出步骤。
+``stop`` 停止输出并拉低该脚。``cat`` 应返回 ``0``，示波器应显示稳定低电平。如需逐路验证全部 23 个节点，请参看 :doc:`L61269-SVM.系统验证手册` 的 J7 批量输出步骤。
 
 **3. 使用 UART_E 收发数据**
 
@@ -855,7 +937,9 @@ RTC、休眠与电源管理
 
 ``cat`` 查看时钟型号和本次开机取时结果。``hwclock`` 按 UTC 读取外置 RTC，``date`` 显示 Linux 当前 UTC 时间，``timedatectl`` 用于确认系统校时状态。样板外置时钟名为 ``rtc-RSM85063 0-0051``，开机取时成功时 ``hctosys`` 为 ``1``。
 
-若首次读取提示 ``Invalid argument``，先确认系统时间准确，再执行 ``hwclock -w -u -f /dev/rtc0`` 将时间写入外置 RTC。保持 J5 备电，断开有线和无线网络，记录时间，用 ``systemctl poweroff`` 关机。待系统停机后断开主电源和可能反向供电的 USB 连接。
+若 ``hctosys`` 为 ``0``，用 ``dmesg | grep -iE 'rtc0|hctosys'`` 检查开机记录。出现 ``Power loss detected, invalid time`` 表示开机时 RTC 时间无效。联网校时后即使 ``hwclock`` 已可读取，本次启动的标志仍可能为 ``0``。
+
+若首次读取提示 ``Invalid argument`` 或时间有误，先确认系统时间准确，再执行 ``hwclock -w -u -f /dev/rtc0`` 将时间写入外置 RTC。保持 J5 备电，断开有线和无线网络，记录时间，用 ``systemctl poweroff`` 关机。待系统停机后断开主电源和可能反向供电的 USB 连接。
 
 等待约一分钟后重新上电，在联网前重复上述读取操作。RTC 的时间增量应与实际经过的时间基本一致，包括关机和重新启动的用时。若时间丢失，检查备电极性、接触和电池电压。
 
@@ -947,6 +1031,8 @@ RTC、休眠与电源管理
    findmnt /vendor
 
 ``systemctl`` 列出失败单元，正常示例为 ``0 loaded units listed.``。``journalctl`` 显示本次启动的错误日志。``lsblk`` 核对分区和文件系统。两条 ``findmnt`` 分别确认出厂数据分区和厂商分区是否挂载。
+
+若日志提示 ``mmcblk0p6`` 上次未正常卸载，请核对 ``/factory`` 的挂载状态，备份出厂数据并安排离线检查。
 
 若启动停在 Emergency Shell，检查串口中首次出现的设备等待超时或挂载错误，并按 :doc:`L61269-BM.启动手册` 对照分区。若只有某个外设异常，先核对该接口的设备节点、驱动绑定和连接状态，再检查对应服务日志。
 
