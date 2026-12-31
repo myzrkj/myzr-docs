@@ -62,13 +62,13 @@
 
 **4. 获取软件资料**
 
-从产品资料网盘的 ``3.软件资料\linux-6.12.69`` 下载 ``3.1-源码`` 和 ``3.2-工具``，将这两个目录复制到 ``~/my-work/a311y3-linux-6.12.69/`` 下。用 ``ls`` 检查分卷目录、SDK 更新包和工具链压缩包。
+从产品资料网盘的 ``3.软件资料\linux-6.12.69`` 下载 ``02-源码`` 和 ``03-工具``，将这两个目录复制到 ``~/my-work/a311y3-linux-6.12.69/`` 下。用 ``ls`` 检查分卷目录、SDK 更新包和工具链压缩包。
 
 .. code-block:: bash
 
    cd ~/my-work/a311y3-linux-6.12.69
-   ls -d 3.1-源码/yocto-repo 3.1-源码/yocto-update*.tar.gz
-   ls 3.2-工具/
+   ls -d 02-源码/yocto-repo 02-源码/yocto-*.tar.gz
+   ls 03-工具/
 
 安装交叉编译工具链
 ------------------
@@ -77,11 +77,11 @@
 
 **1. 解压工具链**
 
-进入 ``3.2-工具``，使用 ``tar`` 依次解压两个压缩包。``-C`` 指定安装目录，``--strip-components=1`` 去掉 RISC-V 压缩包最外层的 ``gnu-mcu-eclipse`` 目录。
+进入 ``03-工具``，使用 ``tar`` 依次解压两个压缩包。``-C`` 指定安装目录，``--strip-components=1`` 去掉 RISC-V 压缩包最外层的 ``gnu-mcu-eclipse`` 目录。
 
 .. code-block:: bash
 
-   cd ~/my-work/a311y3-linux-6.12.69/3.2-工具
+   cd ~/my-work/a311y3-linux-6.12.69/03-工具
    tar -xf gnu-mcu-eclipse-riscv-none-gcc-8.2.0-2.2-20190521-0004-centos64.tgz \
        -C ~/my-work/gcc --strip-components=1
    tar -xf arm-gnu-toolchain-13.3.rel1-x86_64-aarch64-none-elf.tar.xz \
@@ -131,7 +131,7 @@
 
 .. code-block:: bash
 
-   cd ~/my-work/a311y3-linux-6.12.69/3.1-源码/yocto-repo
+   cd ~/my-work/a311y3-linux-6.12.69/02-源码/yocto-repo
    sha256sum -c yocto-kirkstone-bsp-202610.A311Y3.sha256
 
 **3. 解压源码分卷**
@@ -140,7 +140,7 @@
 
 .. code-block:: bash
 
-   cd ~/my-work/a311y3-linux-6.12.69/3.1-源码/yocto-repo
+   cd ~/my-work/a311y3-linux-6.12.69/02-源码/yocto-repo
    ls -A ../../yocto
 
 在同一终端启用 ``pipefail``，使管道中任一命令出错时都能返回失败状态。``cat`` 按编号合并分卷，``pv`` 显示进度，``tar`` 直接解压到 ``yocto``。最后进入 BSP 根目录核对 Repo 脚本和机型清单。
@@ -151,6 +151,10 @@
    cat yocto-kirkstone-bsp-202610.A311Y3.tar.part{00..14} | pv | tar -xf - -C ../../yocto
    cd ../../yocto
    ls -l .repo/repo/repo .repo/manifests/yocto-kirkstone-bsp-202610.A311Y3.xml
+
+.. hint::
+
+   解压时间根据不同主机会不一样，当前主机时间参考：``53.3GiB 0:13:10 [69.1MiB/s]``
 
 **4. 从本地仓库检出源码**
 
@@ -186,56 +190,37 @@
 
    退出码应为 ``0``，逐个补丁应显示 ``....Done``。脚本会在应用补丁前创建 ``.aml-yocto-patch-done``。即使已有该标记，出现 ``can't be applied``、``not exist`` 或 ``fatal:`` 时也要先检查出错的子仓库、清单和补丁版本。
 
-**2. 核对 SDK 更新包**
+**2. 应用项目补丁**
 
-用 ``ls`` 列出更新包。下文假定只有一个匹配文件。若有多个版本，请将后续命令中的 ``yocto-update*.tar.gz`` 替换为与本次 SDK 配套的文件名。
-
-.. code-block:: bash
-
-   cd ~/my-work/a311y3-linux-6.12.69
-   ls -lh 3.1-源码/yocto-update*.tar.gz
-
-``tar -tzf`` 列出包内路径，``grep`` 筛选 Git 仓库和项目补丁。确认能看到 ``yocto-update/.git/HEAD`` 和 ``yocto-update/project-patch/`` 下的补丁文件。
-
-.. code-block:: bash
-
-   tar -tzf 3.1-源码/yocto-update*.tar.gz | \
-       grep -E '^([.]/)?yocto-update/(\.git/HEAD$|project-patch/.*\.patch$)'
-
-**3. 解压更新包并复制项目补丁**
-
-确认当前目录中没有旧的 ``yocto-update`` 目录。用 ``tar`` 解压更新包，用 ``cp -a`` 将补丁目录复制到 BSP 根目录，再用 ``find`` 检查复制后的补丁文件。
-
-.. code-block:: bash
-
-   cd ~/my-work/a311y3-linux-6.12.69
-   tar -xzf 3.1-源码/yocto-update*.tar.gz
-   cp -a yocto-update/project-patch yocto/
-   find yocto/project-patch -type f -name '*.patch' -print
-
-**4. 应用项目补丁**
-
-确认补丁文件与第 2 步一致。两次运行脚本共用同一标记，先用 ``rm`` 删除原厂补丁标记，再对 ``project-patch`` 运行脚本。按第 1 步检查退出码和输出，保留新生成的标记。
+用 ``tar`` 解压更新包到 BSP 根目录，用 ``find`` 检查复制后的补丁文件数量，删除 patch 标志文件后再应用补丁。
 
 .. code-block:: bash
 
    cd ~/my-work/a311y3-linux-6.12.69/yocto
+   ls -lh ../02-源码/yocto-project-patch.*.tar.gz
+   tar -xzf ../02-源码/yocto-project-patch.*.tar.gz
+   find project-patch -type f -name '*.patch' | wc -l
    rm .aml-yocto-patch-done
    .repo/manifests/scripts/aml-yocto-patch-workspace.sh -w ./ -p ./project-patch -a
    echo $?
 
 .. hint::
 
-   若有补丁冲突，请记录出错的补丁名和目标目录。先核对该子仓库已应用的补丁，避免重复应用。
+   | 解压后在 BSP 根目录会产一个 ``project-patch``。
+   | ``find`` 时 ``wc`` 计数应该显示 ``26``。
+   | ``rm`` 是删除补丁标记文件。
+   | 逐个补丁应显示 ``....Done``，``echo`` 时退出码应为 ``0``，
+   | 若有补丁冲突，请记录出错的补丁名和目标目录。先核对该子仓库已应用的补丁，避免重复应用。
 
-**5. 合入板级适配文件**
+**3. 合入板级适配文件**
 
 在 BSP 根目录创建 ``.git`` 并复制更新包的 Git 仓库。``mkdir`` 成功后才会执行 ``cp``。若提示目录已存在或复制失败，请停在此步，检查是否已合入更新。
 
 .. code-block:: bash
 
    cd ~/my-work/a311y3-linux-6.12.69/yocto
-   mkdir .git && cp -a ../yocto-update/.git/. .git/
+   ls -lh ../02-源码/yocto-myzr-update.*.tar.gz
+   tar -xzf ../02-源码/yocto-myzr-update.*.tar.gz
    git rev-parse --show-toplevel
    git log -1 --oneline
 

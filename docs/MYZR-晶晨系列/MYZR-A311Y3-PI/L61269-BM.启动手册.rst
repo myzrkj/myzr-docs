@@ -57,4 +57,4 @@
 - 没有串口输出时确认电源接 CON1、数据线接 CON2。若输出乱码，重新核对波特率和流控设置。
 - 有 U-Boot 日志但内核无法启动时，核对 ``_aml_dtb``、``boot`` 和 ``system`` 镜像是否来自同一构建。保留从上电起的串口日志。
 - 进入 Emergency Shell 时，查看 ``lsblk -f``、``findmnt`` 和 ``journalctl -xb``，核对 ``factory``、``vendor`` 的设备节点、文件系统和挂载记录。
-- 如需让主控进入下载模式，可在 U-Boot 执行 ``adnl``。板载 TF 接口的枚举检查见 :doc:`L61269-TM.测试手册`。当前启动验证覆盖 eMMC。
+- 如需让主控进入下载模式，可在 U-Boot 执行 ``adnl``。板载 TF 接口的枚举检查见 :doc:`L61269-SVM.系统验证手册`。当前启动验证覆盖 eMMC。
